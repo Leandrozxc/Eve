@@ -11,5 +11,6 @@ urlpatterns = [
     path('home/', include('apps.home.urls')),
     path('', RedirectView.as_view(pattern_name='login:login', permanent=False)),
     path('events/', include('apps.events.urls')),
+    path('assistant/', include('apps.assistant.urls')),
     path('companies/', RedirectView.as_view(pattern_name='events:company_list', permanent=False)),
 ]

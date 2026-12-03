@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "apps.register",
     "apps.userprofile",
     "apps.usersettings",
+    "apps.assistant",
 ]
 
 MIDDLEWARE = [
