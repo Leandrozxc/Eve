@@ -43,7 +43,7 @@ def synthesize_reply(user_message, tool_result):
 
     try:
         if gemini_key:
-            model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+            model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
             body = json.dumps({
                 "system_instruction": {"parts": [{"text": GROUNDED_SYSTEM_PROMPT}]},
