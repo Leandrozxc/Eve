@@ -7,35 +7,35 @@
 [data-theme="light"],
 [data-bs-theme="light"] {
     --eve-ai-surface: #FFFFFF;
-    --eve-ai-surface-elevated: #F8F6FC;
-    --eve-ai-border: rgba(124, 98, 173, 0.22);
-    --eve-ai-border-strong: rgba(124, 98, 173, 0.38);
-    --eve-ai-accent: #7D5FB2;
-    --eve-ai-accent-hover: #6A4D9E;
-    --eve-ai-accent-soft: rgba(125, 95, 178, 0.11);
-    --eve-ai-glow: rgba(164, 136, 224, 0.32);
-    --eve-ai-bubble-bot: #F4F1FA;
-    --eve-ai-bubble-user: #7D5FB2;
-    --eve-ai-shadow: 0 18px 46px rgba(32, 24, 48, 0.14), 0 4px 12px rgba(32, 24, 48, 0.06);
-    --eve-ai-tooltip-bg: #262033;
-    --eve-ai-tooltip-text: #F5F2FA;
+    --eve-ai-surface-elevated: #F4FAF7;
+    --eve-ai-border: rgba(23, 107, 77, 0.16);
+    --eve-ai-border-strong: rgba(23, 107, 77, 0.28);
+    --eve-ai-accent: #18865F;
+    --eve-ai-accent-hover: #146E4E;
+    --eve-ai-accent-soft: rgba(24, 134, 95, 0.1);
+    --eve-ai-glow: rgba(110, 231, 183, 0.42);
+    --eve-ai-bubble-bot: #EFF8F4;
+    --eve-ai-bubble-user: #1C966B;
+    --eve-ai-shadow: 0 18px 46px rgba(18, 42, 33, 0.11), 0 4px 12px rgba(18, 42, 33, 0.05);
+    --eve-ai-tooltip-bg: #FFFFFF;
+    --eve-ai-tooltip-text: #1A2E26;
 }
 
 [data-theme="dark"],
 [data-bs-theme="dark"] {
-    --eve-ai-surface: #1B1823;
-    --eve-ai-surface-elevated: #231F2E;
-    --eve-ai-border: rgba(196, 175, 240, 0.2);
-    --eve-ai-border-strong: rgba(196, 175, 240, 0.38);
-    --eve-ai-accent: #9E82D6;
-    --eve-ai-accent-hover: #B198E4;
-    --eve-ai-accent-soft: rgba(158, 130, 214, 0.16);
-    --eve-ai-glow: rgba(183, 156, 236, 0.34);
-    --eve-ai-bubble-bot: #272234;
-    --eve-ai-bubble-user: #7B5EB5;
-    --eve-ai-shadow: 0 22px 54px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(196, 175, 240, 0.12);
-    --eve-ai-tooltip-bg: #252032;
-    --eve-ai-tooltip-text: #F4F0FC;
+    --eve-ai-surface: #1E2823;
+    --eve-ai-surface-elevated: #25322C;
+    --eve-ai-border: rgba(110, 231, 183, 0.18);
+    --eve-ai-border-strong: rgba(110, 231, 183, 0.34);
+    --eve-ai-accent: #34D399;
+    --eve-ai-accent-hover: #6EE7B7;
+    --eve-ai-accent-soft: rgba(52, 211, 153, 0.14);
+    --eve-ai-glow: rgba(110, 231, 183, 0.32);
+    --eve-ai-bubble-bot: #293730;
+    --eve-ai-bubble-user: #1C8C64;
+    --eve-ai-shadow: 0 22px 54px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(110, 231, 183, 0.12);
+    --eve-ai-tooltip-bg: #25322C;
+    --eve-ai-tooltip-text: #ECFDF5;
 }
 
 /* Root Anchor */
@@ -223,7 +223,7 @@
     width: 11px;
     height: 11px;
     border-radius: 50%;
-    background-color: #EC7DA5;
+    background-color: #34D399;
     border: 2px solid var(--eve-ai-surface);
     z-index: 2;
 }
@@ -618,6 +618,11 @@
 .eve-chat-send-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+}
+
+[data-theme="dark"] .eve-chat-send-btn,
+[data-bs-theme="dark"] .eve-chat-send-btn {
+    color: #0F1F18;
 }
 
 /* Responsive Mobile Layout */

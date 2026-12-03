@@ -1,153 +1,125 @@
-{# Reusable SVG Mascot for Eve — Head-only futuristic chibi AI companion.
-   Controlled via parent [data-expression="idle|hover|thinking|responding|notification|error"]
-   Parameters:
-     - size_class: optional CSS size modifier (e.g. "eve-mascot-lg", "eve-mascot-peek", "eve-mascot-sm")
-     - show_ring: truthy to show the glowing lavender hover ring underneath
-#}
 <span class="eve-mascot-svg-wrap {{ size_class|default:'eve-mascot-lg' }}" aria-hidden="true">
     <svg class="eve-mascot-svg" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
         <defs>
             <linearGradient id="eveHairGrad" x1="60" y1="16" x2="60" y2="96" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stop-color="#FFFFFF"/>
-                <stop offset="72%" stop-color="#F1ECF8"/>
-                <stop offset="100%" stop-color="#DCD2EE"/>
+                <stop offset="72%" stop-color="#EEF9F4"/>
+                <stop offset="100%" stop-color="#D2EFE3"/>
             </linearGradient>
             <linearGradient id="eveHairShadow" x1="60" y1="70" x2="60" y2="104" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#D7CBEB"/>
-                <stop offset="100%" stop-color="#B9A6DC"/>
+                <stop offset="0%" stop-color="#CBEBDD"/>
+                <stop offset="100%" stop-color="#A3DFC7"/>
             </linearGradient>
             <linearGradient id="eveSkinGrad" x1="60" y1="42" x2="60" y2="94" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#FFF9FA"/>
-                <stop offset="100%" stop-color="#FBECEF"/>
+                <stop offset="0%" stop-color="#FFFFFF"/>
+                <stop offset="100%" stop-color="#F7FAF8"/>
             </linearGradient>
             <linearGradient id="eveEyeGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#4A356B"/>
-                <stop offset="55%" stop-color="#7656A8"/>
-                <stop offset="100%" stop-color="#B79CE6"/>
+                <stop offset="0%" stop-color="#147A58"/>
+                <stop offset="55%" stop-color="#34D399"/>
+                <stop offset="100%" stop-color="#A7F3D0"/>
             </linearGradient>
             <linearGradient id="eveHeadphoneGrad" x1="20" y1="20" x2="100" y2="90" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#362F42"/>
-                <stop offset="100%" stop-color="#1E1A26"/>
+                <stop offset="0%" stop-color="#3D5249"/>
+                <stop offset="100%" stop-color="#283831"/>
             </linearGradient>
             <radialGradient id="eveRingGlow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="#C9B3F5" stop-opacity="0.45"/>
-                <stop offset="100%" stop-color="#C9B3F5" stop-opacity="0"/>
+                <stop offset="0%" stop-color="#6EE7B7" stop-opacity="0.48"/>
+                <stop offset="100%" stop-color="#6EE7B7" stop-opacity="0"/>
             </radialGradient>
         </defs>
 
         {% if show_ring %}
-        <!-- Soft floating halo ring -->
         <ellipse class="eve-mascot-ring-glow" cx="60" cy="105" rx="44" ry="9" fill="url(#eveRingGlow)"/>
-        <ellipse class="eve-mascot-ring" cx="60" cy="104" rx="41" ry="8" stroke="#D7C3FA" stroke-width="2" stroke-opacity="0.85"/>
+        <ellipse class="eve-mascot-ring" cx="60" cy="104" rx="41" ry="8" stroke="#86EFAC" stroke-width="2" stroke-opacity="0.9"/>
         {% endif %}
 
-        <!-- Animated Head Group -->
         <g class="eve-mascot-head">
-            <!-- Back hair silhouette -->
-            <path d="M26 56C24 76 28 92 38 98C47 103 73 103 82 98C92 92 96 76 94 56C92 34 78 24 60 24C42 24 28 34 26 56Z" fill="url(#eveHairShadow)" stroke="#3B3149" stroke-width="2.4" stroke-linejoin="round"/>
+            <path d="M26 56C24 76 28 92 38 98C47 103 73 103 82 98C92 92 96 76 94 56C92 34 78 24 60 24C42 24 28 34 26 56Z" fill="url(#eveHairShadow)" stroke="#2E4239" stroke-width="2.2" stroke-linejoin="round"/>
 
-            <!-- Mechanical Headband -->
             <path d="M23 64C23 36 39 21 60 21C81 21 97 36 97 64" stroke="url(#eveHeadphoneGrad)" stroke-width="6.5" stroke-linecap="round"/>
-            <path d="M26 60C27 38 41 24 60 24C79 24 93 38 94 60" stroke="#DDD1F7" stroke-width="1.3" stroke-linecap="round" stroke-opacity="0.6"/>
+            <path d="M26 60C27 38 41 24 60 24C79 24 93 38 94 60" stroke="#A7F3D0" stroke-width="1.4" stroke-linecap="round" stroke-opacity="0.75"/>
 
-            <!-- Left & Right Earcups -->
-            <rect x="14" y="54" width="13" height="26" rx="6.5" fill="url(#eveHeadphoneGrad)" stroke="#241E2E" stroke-width="2"/>
-            <rect x="17.5" y="60" width="3" height="14" rx="1.5" fill="#DFCFFB"/>
-            <rect x="93" y="54" width="13" height="26" rx="6.5" fill="url(#eveHeadphoneGrad)" stroke="#241E2E" stroke-width="2"/>
-            <rect x="99.5" y="60" width="3" height="14" rx="1.5" fill="#DFCFFB"/>
+            <rect x="14" y="54" width="13" height="26" rx="6.5" fill="url(#eveHeadphoneGrad)" stroke="#23312B" stroke-width="2"/>
+            <rect x="17.5" y="60" width="3" height="14" rx="1.5" fill="#A7F3D0"/>
+            <rect x="93" y="54" width="13" height="26" rx="6.5" fill="url(#eveHeadphoneGrad)" stroke="#23312B" stroke-width="2"/>
+            <rect x="99.5" y="60" width="3" height="14" rx="1.5" fill="#A7F3D0"/>
 
-            <!-- Face Base -->
-            <ellipse cx="60" cy="68" rx="30" ry="26" fill="url(#eveSkinGrad)" stroke="#3B3149" stroke-width="2.2"/>
+            <ellipse cx="60" cy="68" rx="30" ry="26" fill="url(#eveSkinGrad)" stroke="#2E4239" stroke-width="2.1"/>
 
-            <!-- Subtle Cheek Blush -->
-            <ellipse class="eve-mascot-blush" cx="39" cy="76" rx="5.5" ry="3" fill="#F4A3BF" fill-opacity="0.55"/>
-            <ellipse class="eve-mascot-blush" cx="81" cy="76" rx="5.5" ry="3" fill="#F4A3BF" fill-opacity="0.55"/>
+            <ellipse class="eve-mascot-blush" cx="39" cy="76" rx="5.5" ry="3" fill="#F8A9BE" fill-opacity="0.5"/>
+            <ellipse class="eve-mascot-blush" cx="81" cy="76" rx="5.5" ry="3" fill="#F8A9BE" fill-opacity="0.5"/>
 
-            <!-- EXPRESSION: IDLE (and Notification base) -->
             <g class="eve-expr eve-expr-idle">
                 <g class="eve-mascot-eyes">
-                    <!-- Left Eye -->
                     <ellipse cx="45" cy="68" rx="6.2" ry="7.4" fill="url(#eveEyeGrad)"/>
-                    <path d="M38 64.5C40.5 60.5 49.5 60.5 52 64.5" stroke="#2D233B" stroke-width="2.4" stroke-linecap="round"/>
+                    <path d="M38 64.5C40.5 60.5 49.5 60.5 52 64.5" stroke="#1F332B" stroke-width="2.3" stroke-linecap="round"/>
                     <circle cx="43" cy="65.2" r="2.2" fill="#FFFFFF"/>
-                    <circle cx="47.4" cy="71" r="1.2" fill="#F2E8FF"/>
-                    <!-- Right Eye -->
+                    <circle cx="47.4" cy="71" r="1.2" fill="#ECFDF5"/>
                     <ellipse cx="75" cy="68" rx="6.2" ry="7.4" fill="url(#eveEyeGrad)"/>
-                    <path d="M68 64.5C70.5 60.5 79.5 60.5 82 64.5" stroke="#2D233B" stroke-width="2.4" stroke-linecap="round"/>
+                    <path d="M68 64.5C70.5 60.5 79.5 60.5 82 64.5" stroke="#1F332B" stroke-width="2.3" stroke-linecap="round"/>
                     <circle cx="73" cy="65.2" r="2.2" fill="#FFFFFF"/>
-                    <circle cx="77.4" cy="71" r="1.2" fill="#F2E8FF"/>
+                    <circle cx="77.4" cy="71" r="1.2" fill="#ECFDF5"/>
                 </g>
-                <!-- Gentle Smile -->
-                <path d="M56.5 79C58 81.2 62 81.2 63.5 79" stroke="#4A3959" stroke-width="2" stroke-linecap="round"/>
+                <path d="M56.5 79C58 81.2 62 81.2 63.5 79" stroke="#2E4239" stroke-width="2" stroke-linecap="round"/>
             </g>
 
-            <!-- EXPRESSION: HOVER / CURIOUS-EXCITED -->
             <g class="eve-expr eve-expr-hover">
                 <ellipse cx="45" cy="67.5" rx="6.6" ry="7.8" fill="url(#eveEyeGrad)"/>
-                <path d="M38 63.5C40.5 59.5 49.5 59.5 52 63.5" stroke="#2D233B" stroke-width="2.4" stroke-linecap="round"/>
+                <path d="M38 63.5C40.5 59.5 49.5 59.5 52 63.5" stroke="#1F332B" stroke-width="2.3" stroke-linecap="round"/>
                 <circle cx="43" cy="64.5" r="2.5" fill="#FFFFFF"/>
                 <circle cx="47.8" cy="70.8" r="1.4" fill="#FFFFFF"/>
                 <ellipse cx="75" cy="67.5" rx="6.6" ry="7.8" fill="url(#eveEyeGrad)"/>
-                <path d="M68 63.5C70.5 59.5 79.5 59.5 82 63.5" stroke="#2D233B" stroke-width="2.4" stroke-linecap="round"/>
+                <path d="M68 63.5C70.5 59.5 79.5 59.5 82 63.5" stroke="#1F332B" stroke-width="2.3" stroke-linecap="round"/>
                 <circle cx="73" cy="64.5" r="2.5" fill="#FFFFFF"/>
                 <circle cx="77.8" cy="70.8" r="1.4" fill="#FFFFFF"/>
-                <path d="M55.5 78.5C57.5 82 62.5 82 64.5 78.5Z" fill="#E88CA8" stroke="#4A3959" stroke-width="1.6" stroke-linejoin="round"/>
+                <path d="M55.5 78.5C57.5 82 62.5 82 64.5 78.5Z" fill="#F29CB4" stroke="#2E4239" stroke-width="1.6" stroke-linejoin="round"/>
             </g>
 
-            <!-- EXPRESSION: THINKING -->
             <g class="eve-expr eve-expr-thinking">
-                <path d="M39 69.5C41.5 72.5 48.5 72.5 51 69.5" stroke="#2D233B" stroke-width="2.5" stroke-linecap="round"/>
-                <path d="M69 69.5C71.5 72.5 78.5 72.5 81 69.5" stroke="#2D233B" stroke-width="2.5" stroke-linecap="round"/>
-                <path d="M57.5 80.5H62.5" stroke="#4A3959" stroke-width="2" stroke-linecap="round"/>
-                <!-- Mini thought bubble -->
+                <path d="M39 69.5C41.5 72.5 48.5 72.5 51 69.5" stroke="#1F332B" stroke-width="2.4" stroke-linecap="round"/>
+                <path d="M69 69.5C71.5 72.5 78.5 72.5 81 69.5" stroke="#1F332B" stroke-width="2.4" stroke-linecap="round"/>
+                <path d="M57.5 80.5H62.5" stroke="#2E4239" stroke-width="2" stroke-linecap="round"/>
                 <g class="eve-mascot-thought">
-                    <rect x="85" y="13" width="24" height="15" rx="7.5" fill="#2A2438" stroke="#C7B2F2" stroke-width="1.6"/>
-                    <circle cx="92" cy="20.5" r="1.5" fill="#E6DAFF"/>
-                    <circle cx="97" cy="20.5" r="1.5" fill="#E6DAFF"/>
-                    <circle cx="102" cy="20.5" r="1.5" fill="#E6DAFF"/>
+                    <rect x="85" y="13" width="24" height="15" rx="7.5" fill="#23332C" stroke="#6EE7B7" stroke-width="1.6"/>
+                    <circle cx="92" cy="20.5" r="1.5" fill="#D1FAE5"/>
+                    <circle cx="97" cy="20.5" r="1.5" fill="#D1FAE5"/>
+                    <circle cx="102" cy="20.5" r="1.5" fill="#D1FAE5"/>
                 </g>
             </g>
 
-            <!-- EXPRESSION: RESPONDING / HAPPY -->
             <g class="eve-expr eve-expr-responding">
-                <path d="M38.5 69C41 63.5 49 63.5 51.5 69" stroke="#2D233B" stroke-width="2.8" stroke-linecap="round"/>
-                <path d="M68.5 69C71 63.5 79 63.5 81.5 69" stroke="#2D233B" stroke-width="2.8" stroke-linecap="round"/>
-                <path d="M55 78C56.5 83.5 63.5 83.5 65 78Z" fill="#E88CA8" stroke="#4A3959" stroke-width="1.7" stroke-linejoin="round"/>
+                <path d="M38.5 69C41 63.5 49 63.5 51.5 69" stroke="#1F332B" stroke-width="2.7" stroke-linecap="round"/>
+                <path d="M68.5 69C71 63.5 79 63.5 81.5 69" stroke="#1F332B" stroke-width="2.7" stroke-linecap="round"/>
+                <path d="M55 78C56.5 83.5 63.5 83.5 65 78Z" fill="#F29CB4" stroke="#2E4239" stroke-width="1.7" stroke-linejoin="round"/>
             </g>
 
-            <!-- EXPRESSION: NOTIFICATION -->
             <g class="eve-expr eve-expr-notification">
                 <ellipse cx="45" cy="67.5" rx="6.4" ry="7.6" fill="url(#eveEyeGrad)"/>
                 <circle cx="43" cy="64.5" r="2.4" fill="#FFFFFF"/>
                 <ellipse cx="75" cy="67.5" rx="6.4" ry="7.6" fill="url(#eveEyeGrad)"/>
                 <circle cx="73" cy="64.5" r="2.4" fill="#FFFFFF"/>
-                <circle cx="60" cy="80" r="2.4" fill="#E88CA8" stroke="#4A3959" stroke-width="1.5"/>
-                <!-- Crisp ! spark -->
-                <path d="M101 16L99 28" stroke="#DFCFFB" stroke-width="3" stroke-linecap="round"/>
-                <circle cx="98.2" cy="33" r="1.8" fill="#DFCFFB"/>
+                <circle cx="60" cy="80" r="2.4" fill="#F29CB4" stroke="#2E4239" stroke-width="1.5"/>
+                <path d="M101 16L99 28" stroke="#A7F3D0" stroke-width="3" stroke-linecap="round"/>
+                <circle cx="98.2" cy="33" r="1.8" fill="#A7F3D0"/>
             </g>
 
-            <!-- EXPRESSION: ERROR / CONCERNED -->
             <g class="eve-expr eve-expr-error">
-                <path d="M39 62L49 64.5" stroke="#4A3959" stroke-width="1.8" stroke-linecap="round"/>
-                <path d="M81 62L71 64.5" stroke="#4A3959" stroke-width="1.8" stroke-linecap="round"/>
-                <path d="M39.5 70C42 72.5 48 72.5 50.5 70" stroke="#2D233B" stroke-width="2.3" stroke-linecap="round"/>
-                <path d="M69.5 70C72 72.5 78 72.5 80.5 70" stroke="#2D233B" stroke-width="2.3" stroke-linecap="round"/>
-                <path d="M57 81.5C58.8 79.5 61.2 79.5 63 81.5" stroke="#4A3959" stroke-width="1.9" stroke-linecap="round"/>
+                <path d="M39 62L49 64.5" stroke="#2E4239" stroke-width="1.8" stroke-linecap="round"/>
+                <path d="M81 62L71 64.5" stroke="#2E4239" stroke-width="1.8" stroke-linecap="round"/>
+                <path d="M39.5 70C42 72.5 48 72.5 50.5 70" stroke="#1F332B" stroke-width="2.3" stroke-linecap="round"/>
+                <path d="M69.5 70C72 72.5 78 72.5 80.5 70" stroke="#1F332B" stroke-width="2.3" stroke-linecap="round"/>
+                <path d="M57 81.5C58.8 79.5 61.2 79.5 63 81.5" stroke="#2E4239" stroke-width="1.9" stroke-linecap="round"/>
             </g>
 
-            <!-- Front White/Silver Hair Bangs & Side Locks -->
-            <path d="M27 64C27 39 40 25 60 25C80 25 93 39 93 64C92 78 88 89 82 95C85 83 84 71 80 58C76 63 72 64 68 56C63 64 56 64 51 54C47 63 42 64 38 58C35 71 34 83 38 95C32 89 28 78 27 64Z" fill="url(#eveHairGrad)" stroke="#3B3149" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="M27 64C27 39 40 25 60 25C80 25 93 39 93 64C92 78 88 89 82 95C85 83 84 71 80 58C76 63 72 64 68 56C63 64 56 64 51 54C47 63 42 64 38 58C35 71 34 83 38 95C32 89 28 78 27 64Z" fill="url(#eveHairGrad)" stroke="#2E4239" stroke-width="2.1" stroke-linejoin="round"/>
 
-            <!-- Cute Curved Ahoge (Top Hair Tuft) -->
-            <path d="M58 26C56 17 64 11 72 13C66 15 63 20 63 26" fill="url(#eveHairGrad)" stroke="#3B3149" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M58 26C56 17 64 11 72 13C66 15 63 20 63 26" fill="url(#eveHairGrad)" stroke="#2E4239" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
 
-            <!-- Right Headband Star Emblem -->
-            <path d="M81 32C87 36 92 43 94 52C88 50 83 45 80 39C79 36 79 33 81 32Z" fill="#282230" stroke="#241E2E" stroke-width="1.4"/>
-            <path d="M87 38L88.2 41.2L91.4 42.4L88.2 43.6L87 46.8L85.8 43.6L82.6 42.4L85.8 41.2L87 38Z" fill="#EFE6FF"/>
+            <path d="M81 32C87 36 92 43 94 52C88 50 83 45 80 39C79 36 79 33 81 32Z" fill="#2E4038" stroke="#23312B" stroke-width="1.4"/>
+            <path d="M87 38L88.2 41.2L91.4 42.4L88.2 43.6L87 46.8L85.8 43.6L82.6 42.4L85.8 41.2L87 38Z" fill="#D1FAE5"/>
         </g>
 
-        <!-- Ambient Sparkle Accent -->
-        <path class="eve-mascot-sparkle" d="M18 28L19.6 32.4L24 34L19.6 35.6L18 40L16.4 35.6L12 34L16.4 32.4L18 28Z" fill="#E3D2FF"/>
+        <path class="eve-mascot-sparkle" d="M18 28L19.6 32.4L24 34L19.6 35.6L18 40L16.4 35.6L12 34L16.4 32.4L18 28Z" fill="#A7F3D0"/>
     </svg>
 </span>
