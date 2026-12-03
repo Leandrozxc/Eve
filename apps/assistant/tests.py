@@ -209,3 +209,91 @@ class EveAssistantPhase3Test(TestCase):
         self.assertEqual(hist_staff["user_role"], "Staff")
         self.assertTrue(self._chat("Show recent audit trail activity").json()["permission_denied"])
         self.assertTrue(self._chat("Which upcoming events are understaffed?").json()["permission_denied"])
+
+    def test_phase4_event_readiness_and_smart_recommendations(self):
+        self.client.login(username="ai_owner_a", password="pw")
+
+        # Event A is understaffed (1/3) and has an overdue task -> NOT_READY
+        resp_ready = self._chat("Is Alpha Tech Expo ready?")
+        self.assertEqual(resp_ready.status_code, 200)
+        data = resp_ready.json()
+        self.assertEqual(data["tool_used"], "assess_event_readiness")
+        self.assertFalse(data["permission_denied"])
+        self.assertTrue(len(data["items"]) >= 2)
+
+        # Smart recommendations
+        resp_rec = self._chat("Give me operational recommendations")
+        self.assertEqual(resp_rec.status_code, 200)
+        rec_data = resp_rec.json()
+        self.assertEqual(rec_data["tool_used"], "get_smart_recommendations")
+        self.assertFalse(rec_data["permission_denied"])
+        self.assertTrue(len(rec_data["items"]) >= 1)
+
+        # Staff denied readiness & recommendations
+        self.client.login(username="ai_staff_a", password="pw")
+        self.assertTrue(self._chat("Is Alpha Tech Expo ready?").json()["permission_denied"])
+        self.assertTrue(self._chat("Give me operational recommendations").json()["permission_denied"])
+
+    def test_phase4_event_summary_respects_role_and_org_isolation(self):
+        # Owner gets full summary
+        self.client.login(username="ai_owner_a", password="pw")
+        resp_owner = self._chat("Summarize Alpha Tech Expo")
+        self.assertEqual(resp_owner.status_code, 200)
+        self.assertEqual(resp_owner.json()["tool_used"], "get_event_summary")
+        self.assertFalse(resp_owner.json()["permission_denied"])
+
+        # Cross-org event summary denied
+        resp_foreign = self._chat(f"Summarize event #{self.event_b.id}")
+        self.assertTrue(resp_foreign.json()["permission_denied"])
+
+        # Staff gets personal-scoped summary without org-wide concerns
+        self.client.login(username="ai_staff_a", password="pw")
+        resp_staff = self._chat("Summarize Alpha Tech Expo")
+        self.assertEqual(resp_staff.status_code, 200)
+        self.assertEqual(resp_staff.json()["items"], [])
+
+    def test_phase4_nl_event_creation_requires_explicit_confirmation(self):
+        from apps.assistant.models import AssistantActionProposal
+        from apps.events.models import AuditLog
+
+        # Staff cannot create events via NL
+        self.client.login(username="ai_staff_a", password="pw")
+        staff_resp = self._chat("Create a seminar tomorrow from 9 AM to 5 PM at Main Hall for 3 staff")
+        self.assertTrue(staff_resp.json()["permission_denied"])
+        self.assertEqual(AssistantActionProposal.objects.count(), 0)
+
+        # Owner gets a PENDING preview; NO event created yet
+        self.client.login(username="ai_owner_a", password="pw")
+        before_count = Event.objects.filter(company=self.org_a).count()
+        nl_resp = self._chat(
+            "Create a two-day seminar next Friday and Saturday from 8 AM to 5 PM at Main Hall for 4 staff"
+        )
+        self.assertEqual(nl_resp.status_code, 200)
+        nl_data = nl_resp.json()
+        self.assertEqual(nl_data["tool_used"], "propose_create_event")
+        self.assertIsNotNone(nl_data.get("proposal"))
+        self.assertEqual(len(nl_data["proposal"]["payload"]["dates"]), 2)
+        self.assertEqual(Event.objects.filter(company=self.org_a).count(), before_count)
+
+        # Explicit confirmation creates both events + audit logs
+        prop_id = nl_data["proposal"]["id"]
+        confirm_resp = self.client.post(
+            reverse("assistant:action_respond_api", kwargs={"proposal_id": prop_id}),
+            data=json.dumps({"decision": "confirm"}),
+            content_type="application/json",
+        )
+        self.assertEqual(confirm_resp.status_code, 200)
+        self.assertEqual(confirm_resp.json()["status"], "EXECUTED")
+        self.assertEqual(Event.objects.filter(company=self.org_a).count(), before_count + 2)
+        self.assertEqual(
+            AuditLog.objects.filter(company=self.org_a, action="EVENT_CREATED").count(),
+            2,
+        )
+
+        # Duplicate confirmation blocked
+        dup_resp = self.client.post(
+            reverse("assistant:action_respond_api", kwargs={"proposal_id": prop_id}),
+            data=json.dumps({"decision": "confirm"}),
+            content_type="application/json",
+        )
+        self.assertEqual(dup_resp.status_code, 400)
