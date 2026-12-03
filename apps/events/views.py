@@ -4,7 +4,8 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Q, Subquery
-from django.http import HttpResponse
+from django.db.models.deletion import ProtectedError
+from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -12,6 +13,7 @@ from django.utils import timezone
 from .models import (
     AttendanceCorrectionRequest,
     AttendanceRecord,
+    AuditLog,
     Company,
     CompanyMember,
     Event,
@@ -19,6 +21,14 @@ from .models import (
     EventTask,
     MemberAvailability,
     ShiftSwapRequest,
+)
+from .permissions import (
+    can_manage_role_change,
+    can_remove_member,
+    get_membership,
+    get_user_company_ids,
+    get_user_managed_company_ids,
+    is_manager_membership,
 )
 from .services import (
     evaluate_member_availability as _evaluate_member_availability,
@@ -145,27 +155,30 @@ def company_members(request, company_id):
         if action == "change_role":
             new_role = request.POST.get("new_role")
             if new_role in dict(CompanyMember.ROLE_CHOICES):
-                # Ensure we don't demote the last owner
-                if target_member.role == "OWNER" and new_role != "OWNER":
-                    owners_count = CompanyMember.objects.filter(company=company, role="OWNER").count()
-                    if owners_count <= 1:
-                        messages.error(request, "Cannot demote the sole owner of the company.")
-                        return redirect("events:company_members", company_id=company.id)
+                allowed, err_msg = can_manage_role_change(current_membership, target_member, new_role)
+                if not allowed:
+                    messages.error(request, err_msg)
+                    return redirect("events:company_members", company_id=company.id)
 
                 target_member.role = new_role
                 target_member.save()
                 messages.success(request, f"Updated role for {target_member.user.get_full_name() or target_member.user.username} to {target_member.get_role_display()}.")
 
         elif action == "remove_member":
-            if target_member.role == "OWNER":
-                owners_count = CompanyMember.objects.filter(company=company, role="OWNER").count()
-                if owners_count <= 1:
-                    messages.error(request, "Cannot remove the sole owner of the company.")
-                    return redirect("events:company_members", company_id=company.id)
+            allowed, err_msg = can_remove_member(current_membership, target_member)
+            if not allowed:
+                messages.error(request, err_msg)
+                return redirect("events:company_members", company_id=company.id)
 
             username = target_member.user.username
-            target_member.delete()
-            messages.success(request, f"Removed {username} from {company.name}.")
+            try:
+                target_member.delete()
+                messages.success(request, f"Removed {username} from {company.name}.")
+            except ProtectedError:
+                messages.error(
+                    request,
+                    f"Cannot remove {username} because they are listed as the creator of existing events.",
+                )
 
         return redirect("events:company_members", company_id=company.id)
 
@@ -215,19 +228,18 @@ def event_list(request):
     date_to = request.GET.get("date_to", "").strip()
 
     events_qs = (
-        Event.objects.all()
+        Event.objects.filter(company_id__in=company_ids)
         .select_related("company", "created_by__user")
         .prefetch_related("assignments__member__user")
         .order_by("-event_date")
     )
 
     if company_filter and company_filter.isdigit():
-        events_qs = events_qs.filter(company_id=int(company_filter))
-    elif company_ids:
-        # Default to user's companies if any exist
-        user_events = events_qs.filter(company_id__in=company_ids)
-        if user_events.exists():
-            events_qs = user_events
+        requested_cid = int(company_filter)
+        if requested_cid in company_ids:
+            events_qs = events_qs.filter(company_id=requested_cid)
+        else:
+            events_qs = Event.objects.none()
 
     if status_filter in dict(Event.STATUS_CHOICES):
         events_qs = events_qs.filter(status=status_filter)
@@ -306,14 +318,16 @@ def event_list(request):
 
 @login_required
 def event_create(request):
-    """Create a new event under one of the user's companies."""
-    eligible_memberships = request.user.company_memberships.filter(
-        role__in=["OWNER", "MANAGER", "STAFF"]
-    ).select_related("company")
-
-    if not eligible_memberships.exists():
+    """Create a new event under one of the user's managed companies (OWNER/MANAGER)."""
+    all_memberships = request.user.company_memberships.select_related("company")
+    if not all_memberships.exists():
         messages.warning(request, "Please create or join a company first before scheduling an event.")
         return redirect("events:company_create")
+
+    eligible_memberships = all_memberships.filter(role__in=["OWNER", "MANAGER"])
+    if not eligible_memberships.exists():
+        messages.error(request, "Only Owners and Managers can create events.")
+        return redirect("events:event_list")
 
     if request.method == "POST":
         company_id = request.POST.get("company_id")
@@ -428,17 +442,17 @@ def event_delete(request, event_id):
 
 @login_required
 def event_detail(request, event_id):
-    """Track event progress and manage assignments."""
+    """Track event progress and manage assignments (strictly isolated to organization members)."""
     event = get_object_or_404(
         Event.objects.select_related("company", "created_by__user"),
         id=event_id,
     )
 
-    user_membership = CompanyMember.objects.filter(
-        company=event.company, user=request.user
-    ).first()
+    user_membership = get_membership(request.user, event.company)
+    if not user_membership:
+        return HttpResponseForbidden("You do not have permission to view this organization's event.")
 
-    can_manage = user_membership is not None and user_membership.role in ("OWNER", "MANAGER")
+    can_manage = is_manager_membership(user_membership)
 
     assignments = (
         event.assignments.select_related("member__user")
@@ -719,7 +733,49 @@ def attendance_dashboard(request, company_id=None):
     else:
         target_company_ids = user_company_ids
 
+    # Check manager permissions in selected or any company
+    managed_target_ids = list(
+        user_memberships.filter(
+            company_id__in=target_company_ids,
+            role__in=["OWNER", "MANAGER"],
+        ).values_list("company_id", flat=True)
+    )
+    is_manager = bool(managed_target_ids)
+
     summary = get_attendance_summary(target_company_ids)
+    # Staff only see their own attendance logs; managers/owners see all logs for managed companies
+    if not is_manager:
+        scoped_records = [
+            r for r in summary["records"] if r.assignment.member.user_id == request.user.id
+        ]
+        summary["records"] = scoped_records
+        summary["total_clocked_in"] = sum(1 for r in scoped_records if r.status == "CLOCKED_IN")
+        summary["total_clocked_out"] = sum(1 for r in scoped_records if r.status == "CLOCKED_OUT")
+        summary["total_verified"] = sum(1 for r in scoped_records if r.status == "VERIFIED")
+        summary["late_count"] = sum(1 for r in scoped_records if r.is_late)
+        summary["missing_clock_out_count"] = sum(1 for r in scoped_records if r.is_missing_clock_out)
+        summary["total_worked_hours"] = round(sum(r.worked_minutes() for r in scoped_records) / 60.0, 2)
+        summary["on_time_rate"] = (
+            int(round(((len(scoped_records) - summary["late_count"]) / len(scoped_records)) * 100))
+            if scoped_records
+            else 0
+        )
+        summary["pending_corrections"] = []
+        summary["pending_corrections_count"] = 0
+    elif len(managed_target_ids) < len(target_company_ids):
+        managed_set = set(managed_target_ids)
+        summary["records"] = [
+            r
+            for r in summary["records"]
+            if r.assignment.event.company_id in managed_set
+            or r.assignment.member.user_id == request.user.id
+        ]
+        summary["pending_corrections"] = [
+            c
+            for c in summary["pending_corrections"]
+            if c.attendance_record.assignment.event.company_id in managed_set
+        ]
+        summary["pending_corrections_count"] = len(summary["pending_corrections"])
 
     # Find assignments assigned to the current user that have not yet clocked in
     my_pending_clockins = (
@@ -733,12 +789,6 @@ def attendance_dashboard(request, company_id=None):
         .order_by("event__event_date", "start_time")
     )
 
-    # Check manager permissions in selected or any company
-    is_manager = user_memberships.filter(
-        company_id__in=target_company_ids,
-        role__in=["OWNER", "MANAGER"],
-    ).exists()
-
     context = {
         "user_memberships": user_memberships,
         "selected_company": selected_company,
@@ -751,7 +801,11 @@ def attendance_dashboard(request, company_id=None):
 
 @login_required
 def clock_in(request, assignment_id):
-    """Clock in for a specific event assignment."""
+    """Clock in for a specific event assignment (POST only)."""
+    if request.method != "POST":
+        messages.warning(request, "Clock-in must be submitted via POST.")
+        return redirect("events:attendance_dashboard")
+
     assignment = get_object_or_404(
         EventAssignment.objects.select_related("event__company", "member__user"),
         id=assignment_id,
@@ -787,7 +841,11 @@ def clock_in(request, assignment_id):
 
 @login_required
 def clock_out(request, assignment_id):
-    """Clock out from an active event assignment."""
+    """Clock out from an active event assignment (POST only)."""
+    if request.method != "POST":
+        messages.warning(request, "Clock-out must be submitted via POST.")
+        return redirect("events:attendance_dashboard")
+
     assignment = get_object_or_404(
         EventAssignment.objects.select_related("event__company", "member__user"),
         id=assignment_id,
@@ -985,7 +1043,14 @@ def availability_list(request, company_id=None):
     else:
         target_company_ids = user_company_ids
 
-    # Query availability records for members in these companies
+    managed_target_ids = list(
+        user_memberships.filter(
+            company_id__in=target_company_ids,
+            role__in=["OWNER", "MANAGER"],
+        ).values_list("company_id", flat=True)
+    )
+
+    # Query availability records: staff only see their own; managers/owners see team records
     availabilities = (
         MemberAvailability.objects.filter(member__company_id__in=target_company_ids)
         .select_related("member__user", "member__company")
@@ -993,10 +1058,15 @@ def availability_list(request, company_id=None):
     )
 
     my_records = availabilities.filter(member__user=request.user)
-    team_records = availabilities.exclude(member__user=request.user)
+    team_records = (
+        availabilities.filter(member__company_id__in=managed_target_ids).exclude(member__user=request.user)
+        if managed_target_ids
+        else MemberAvailability.objects.none()
+    )
 
-    available_count = availabilities.filter(availability_type="AVAILABLE").count()
-    timeoff_count = availabilities.filter(availability_type="UNAVAILABLE").count()
+    scoped_availabilities = availabilities if managed_target_ids else my_records
+    available_count = scoped_availabilities.filter(availability_type="AVAILABLE").count()
+    timeoff_count = scoped_availabilities.filter(availability_type="UNAVAILABLE").count()
 
     context = {
         "user_memberships": user_memberships,
@@ -1220,20 +1290,24 @@ def task_delete(request, task_id):
 
 @login_required
 def analytics_report(request, company_id=None):
-    """Consolidated telemetry and shift readiness analytics report."""
+    """Consolidated telemetry and shift readiness analytics report (OWNER/MANAGER only)."""
     user_memberships = (
-        CompanyMember.objects.filter(user=request.user)
+        CompanyMember.objects.filter(user=request.user, role__in=["OWNER", "MANAGER"])
         .select_related("company")
         .order_by("company__name")
     )
-    user_company_ids = list(user_memberships.values_list("company_id", flat=True))
+    managed_company_ids = list(user_memberships.values_list("company_id", flat=True))
+    if not managed_company_ids:
+        return HttpResponseForbidden("Only Owners and Managers can view organization analytics.")
 
     selected_company = None
     if company_id:
-        selected_company = get_object_or_404(Company, id=company_id, id__in=user_company_ids)
+        if company_id not in managed_company_ids:
+            return HttpResponseForbidden("You do not have permission to view analytics for this organization.")
+        selected_company = get_object_or_404(Company, id=company_id)
         target_company_ids = [selected_company.id]
     else:
-        target_company_ids = user_company_ids
+        target_company_ids = managed_company_ids
 
     metrics = get_analytics_metrics(target_company_ids)
 
@@ -1467,10 +1541,10 @@ def swap_request_respond(request, request_id):
 
 @login_required
 def export_attendance_csv(request):
-    """Export attendance records across the user's companies as CSV."""
-    company_ids = list(
-        CompanyMember.objects.filter(user=request.user).values_list("company_id", flat=True)
-    )
+    """Export attendance records across the user's managed companies as CSV (OWNER/MANAGER only)."""
+    company_ids = get_user_managed_company_ids(request.user)
+    if not company_ids:
+        return HttpResponseForbidden("Only Owners and Managers can export organization attendance logs.")
     records = (
         AttendanceRecord.objects.filter(assignment__event__company_id__in=company_ids)
         .select_related(
@@ -1514,10 +1588,10 @@ def export_attendance_csv(request):
 
 @login_required
 def export_analytics_csv(request):
-    """Export event & shift telemetry summary across the user's companies as CSV."""
-    company_ids = list(
-        CompanyMember.objects.filter(user=request.user).values_list("company_id", flat=True)
-    )
+    """Export event & shift telemetry summary across the user's managed companies as CSV (OWNER/MANAGER only)."""
+    company_ids = get_user_managed_company_ids(request.user)
+    if not company_ids:
+        return HttpResponseForbidden("Only Owners and Managers can export organization analytics.")
     events = (
         Event.objects.filter(company_id__in=company_ids)
         .select_related("company")
