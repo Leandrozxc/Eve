@@ -15,6 +15,12 @@
                 {{ event.company.name }}
             </a>
             {% include 'components/status_badge.html' with status=event.status label=event.get_status_display %}
+            {% if readiness %}
+            <span class="eve-badge {% if readiness.status == 'READY' %}eve-badge-success{% elif readiness.status == 'AT_RISK' %}eve-badge-warning{% else %}eve-badge-danger{% endif %} eve-mono" title="Deterministic event readiness score">
+                <span class="eve-badge-dot" aria-hidden="true"></span>
+                <span>{{ readiness.status_label }} ({{ readiness.score_pct }}%)</span>
+            </span>
+            {% endif %}
         </div>
         <h1 class="eve-page-title">{{ event.title }}</h1>
         <p class="eve-page-subtitle">

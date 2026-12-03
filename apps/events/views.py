@@ -31,6 +31,7 @@ from .permissions import (
     is_manager_membership,
 )
 from .services import (
+    assess_event_readiness,
     evaluate_member_availability as _evaluate_member_availability,
     find_shift_conflicts as _find_shift_conflicts,
     get_analytics_metrics,
@@ -540,12 +541,14 @@ def event_detail(request, event_id):
         event.tasks.select_related("event", "assigned_to__user", "completed_by__user", "updated_by__user").all()
     )
     task_progress = get_event_task_progress(event, tasks=sorted_tasks)
+    readiness = assess_event_readiness(event) if can_manage else None
 
     context = {
         "event": event,
         "assignments": assignments,
         "user_membership": user_membership,
         "can_manage": can_manage,
+        "readiness": readiness,
         "available_members": available_members,
         "company_members_list": company_members_list,
         "my_assignment": my_assignment,

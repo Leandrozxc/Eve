@@ -666,3 +666,45 @@
         transform: none !important;
     }
 }
+
+
+/* Confirmation Proposal Preview Card */
+.eve-chat-proposal {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: var(--eve-ai-surface-elevated);
+    border: 1px solid var(--eve-ai-border-strong);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.eve-chat-proposal-title {
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--eve-ai-accent);
+}
+
+.eve-chat-proposal-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12.5px;
+    color: var(--eve-text);
+}
+
+.eve-chat-proposal-btns {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 4px;
+}
+
+.eve-chat-proposal-status {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--eve-text-muted);
+}

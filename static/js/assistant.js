@@ -160,6 +160,89 @@
             col.appendChild(list);
         }
 
+        if (msg.proposal && msg.proposal.id && msg.proposal.respond_url) {
+            const prop = msg.proposal;
+            const p = prop.payload || {};
+            const box = document.createElement("div");
+            box.className = "eve-chat-proposal";
+            const datesList = Array.isArray(p.dates) ? p.dates.join(", ") : "";
+            box.innerHTML =
+                '<div class="eve-chat-proposal-title">Draft Event Preview</div>' +
+                '<div class="eve-chat-proposal-grid">' +
+                '<div><strong>Title:</strong> ' + escapeHtml(p.title || "") + "</div>" +
+                '<div><strong>Organization:</strong> ' + escapeHtml(p.company_name || "") + "</div>" +
+                '<div><strong>Date(s):</strong> ' + escapeHtml(datesList) + "</div>" +
+                '<div><strong>Time:</strong> ' + escapeHtml((p.start_time || "") + " – " + (p.end_time || "")) + "</div>" +
+                '<div><strong>Venue:</strong> ' + escapeHtml(p.location || "TBD") + "</div>" +
+                '<div><strong>Required Staff:</strong> ' + escapeHtml(String(p.required_staff || 1)) + "</div>" +
+                "</div>";
+
+            if (prop.status === "PENDING") {
+                const btnRow = document.createElement("div");
+                btnRow.className = "eve-chat-proposal-btns";
+
+                const confirmBtn = document.createElement("button");
+                confirmBtn.type = "button";
+                confirmBtn.className = "eve-btn eve-btn-primary eve-btn-sm";
+                confirmBtn.textContent = "Confirm & Create";
+
+                const cancelBtn = document.createElement("button");
+                cancelBtn.type = "button";
+                cancelBtn.className = "eve-btn eve-btn-secondary eve-btn-sm";
+                cancelBtn.textContent = "Cancel";
+
+                async function handleDecision(decision) {
+                    confirmBtn.disabled = true;
+                    cancelBtn.disabled = true;
+                    setExpression("thinking");
+                    try {
+                        const r = await fetch(prop.respond_url, {
+                            method: "POST",
+                            headers: {
+                                "Content-Type": "application/json",
+                                "X-CSRFToken": getCsrfToken(),
+                                "X-Requested-With": "XMLHttpRequest",
+                            },
+                            body: JSON.stringify({ decision: decision }),
+                        });
+                        const resData = await r.json();
+                        if (!r.ok) {
+                            setExpression("error", 3000);
+                            showError(resData.error || "Could not process action.");
+                        } else {
+                            btnRow.innerHTML =
+                                '<span class="eve-chat-proposal-status">' +
+                                (resData.status === "EXECUTED" ? "Confirmed & Created" : "Cancelled") +
+                                "</span>";
+                            appendMessage({
+                                role: "ASSISTANT",
+                                content: resData.reply,
+                                actions: resData.actions || [],
+                                created_at: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+                            });
+                            setExpression("responding", 2200);
+                        }
+                    } catch (err) {
+                        setExpression("error", 3000);
+                        showError("Network error while confirming action.");
+                    }
+                }
+
+                confirmBtn.addEventListener("click", function () { handleDecision("confirm"); });
+                cancelBtn.addEventListener("click", function () { handleDecision("cancel"); });
+
+                btnRow.appendChild(confirmBtn);
+                btnRow.appendChild(cancelBtn);
+                box.appendChild(btnRow);
+            } else {
+                const st = document.createElement("div");
+                st.className = "eve-chat-proposal-status";
+                st.textContent = prop.status;
+                box.appendChild(st);
+            }
+            col.appendChild(box);
+        }
+
         if (Array.isArray(msg.actions) && msg.actions.length > 0) {
             const actionsRow = document.createElement("div");
             actionsRow.className = "eve-chat-actions";
@@ -290,6 +373,7 @@
                     permission_denied: data.permission_denied,
                     items: data.items,
                     actions: data.actions,
+                    proposal: data.proposal,
                     created_at: replyTime,
                 });
 
