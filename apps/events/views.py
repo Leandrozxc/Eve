@@ -1190,14 +1190,20 @@ def availability_list(request, company_id=None):
         else MemberAvailability.objects.none()
     )
 
-    scoped_availabilities = availabilities if managed_target_ids else my_records
+    scoped_availabilities = (
+        availabilities.filter(
+            Q(member__company_id__in=managed_target_ids) | Q(member__user=request.user)
+        )
+        if managed_target_ids
+        else my_records
+    )
     available_count = scoped_availabilities.filter(availability_type="AVAILABLE").count()
     timeoff_count = scoped_availabilities.filter(availability_type="UNAVAILABLE").count()
 
     context = {
         "user_memberships": user_memberships,
         "selected_company": selected_company,
-        "availabilities": availabilities,
+        "availabilities": scoped_availabilities,
         "my_records": my_records,
         "team_records": team_records,
         "available_count": available_count,
