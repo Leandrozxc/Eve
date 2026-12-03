@@ -1,0 +1,115 @@
+{# Global Eve AI Companion — Floating Mascot + Compact Floating Chat Window #}
+<div
+    class="eve-companion-root"
+    id="eveCompanionRoot"
+    data-history-url="{% url 'assistant:history_api' %}"
+    data-chat-url="{% url 'assistant:chat_api' %}"
+    data-reset-url="{% url 'assistant:reset_api' %}"
+>
+    <!-- 1. Compact Floating Chat Window -->
+    <section
+        class="eve-chat-window"
+        id="eveAssistantWindow"
+        role="dialog"
+        aria-modal="false"
+        aria-labelledby="eveAssistantTitle"
+        aria-hidden="true"
+    >
+        <!-- Eve Peeking Over Top Edge (matches showcase) -->
+        <div class="eve-chat-peeker" id="eveChatPeeker" data-expression="idle">
+            {% include 'components/eve_mascot_svg.html' with size_class='eve-mascot-peek' show_ring=False %}
+        </div>
+
+        <!-- Chat Header -->
+        <header class="eve-chat-header">
+            <div class="eve-chat-brand">
+                <span class="eve-chat-spark" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 2L14.4 9.6L22 12L14.4 14.4L12 22L9.6 14.4L2 12L9.6 9.6L12 2Z"/>
+                    </svg>
+                </span>
+                <div>
+                    <div class="d-flex align-items-center gap-2">
+                        <h2 class="eve-chat-title mb-0" id="eveAssistantTitle">Eve</h2>
+                        <span class="eve-chat-online-dot" title="Online &amp; ready" aria-label="Online"></span>
+                    </div>
+                    <div class="eve-chat-subtitle">Your AI Assistant</div>
+                </div>
+            </div>
+
+            <div class="eve-chat-header-actions">
+                <button type="button" class="eve-chat-ctrl-btn" id="eveAssistantResetBtn" title="New conversation" aria-label="Start new conversation">
+                    <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="eve-chat-ctrl-btn" id="eveAssistantMinimizeBtn" title="Minimize" aria-label="Minimize chat">
+                    <i class="bi bi-dash-lg" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="eve-chat-ctrl-btn" id="eveAssistantCloseBtn" title="Close" aria-label="Close chat">
+                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                </button>
+            </div>
+        </header>
+
+        <!-- Scrollable Conversation Area -->
+        <div class="eve-chat-body" id="eveAssistantMessages" aria-live="polite">
+            <!-- Initial Greeting & Role-Aware Quick Prompts -->
+            <div class="eve-chat-welcome" id="eveAssistantEmpty">
+                <div class="eve-chat-row is-assistant">
+                    <div class="eve-chat-mini-avatar" data-expression="idle">
+                        {% include 'components/eve_mascot_svg.html' with size_class='eve-mascot-sm' show_ring=False %}
+                    </div>
+                    <div class="eve-chat-msg-col">
+                        <div class="eve-chat-bubble">Hello! I'm Eve. How can I help you today?</div>
+                    </div>
+                </div>
+                <div class="eve-chat-prompts" id="eveAssistantPrompts" aria-label="Suggested prompts"></div>
+            </div>
+        </div>
+
+        <!-- Inline Error Banner -->
+        <div class="eve-chat-error d-none" id="eveAssistantError" role="alert"></div>
+
+        <!-- Composer Input Area -->
+        <form class="eve-chat-composer" id="eveAssistantForm">
+            <label for="eveAssistantInput" class="visually-hidden">Message Eve</label>
+            <textarea
+                id="eveAssistantInput"
+                class="eve-chat-textarea"
+                rows="1"
+                placeholder="Ask me anything..."
+                aria-label="Ask me anything"
+                required
+            ></textarea>
+            <button type="submit" class="eve-chat-send-btn" id="eveAssistantSendBtn" title="Send (Enter)" aria-label="Send message">
+                <i class="bi bi-send-fill" aria-hidden="true"></i>
+            </button>
+        </form>
+    </section>
+
+    <!-- 2. Persistent Floating Mascot Trigger (Bottom-Right) -->
+    <div class="eve-mascot-launcher-wrap">
+        <span class="eve-mascot-tooltip" role="tooltip">
+            <i class="bi bi-chat-square-text" aria-hidden="true"></i>
+            <span>Chat with Eve</span>
+        </span>
+        <button
+            type="button"
+            class="eve-mascot-launcher eve-assistant-open-trigger"
+            id="eveMascotLauncher"
+            data-expression="idle"
+            aria-label="Chat with Eve"
+            aria-expanded="false"
+            aria-controls="eveAssistantWindow"
+        >
+            <span class="eve-mascot-notif-dot d-none" id="eveMascotNotifDot" aria-hidden="true"></span>
+            {% include 'components/eve_mascot_svg.html' with size_class='eve-mascot-lg' show_ring=True %}
+        </button>
+    </div>
+
+    <!-- Hidden mini-avatar template for JS-rendered assistant messages -->
+    <template id="eveMiniAvatarTemplate">
+        <div class="eve-chat-mini-avatar" data-expression="idle">
+            {% include 'components/eve_mascot_svg.html' with size_class='eve-mascot-sm' show_ring=False %}
+        </div>
+    </template>
+</div>
