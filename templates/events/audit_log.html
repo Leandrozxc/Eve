@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+
+{% block title %}Audit Trail{% endblock %}
+
+{% block full_bleed %}
+<div class="eve-page-header">
+    <div>
+        <div class="eve-page-eyebrow">Governance &amp; Accountability</div>
+        <h1 class="eve-page-title">Organizational Audit Trail</h1>
+        <p class="eve-page-subtitle">
+            {% if selected_company %}
+                Showing recorded operational actions for <strong>{{ selected_company.name }}</strong>.
+            {% else %}
+                Showing recorded operational actions across all organizations you manage.
+            {% endif %}
+        </p>
+    </div>
+    <div class="eve-page-actions">
+        <a href="{% url 'events:analytics_report' %}" class="eve-btn eve-btn-secondary eve-btn-sm">
+            <i class="bi bi-bar-chart-line" aria-hidden="true"></i>
+            <span>Analytics</span>
+        </a>
+    </div>
+</div>
+
+<!-- Scope & Action Filter Bar -->
+<div class="eve-filter-bar">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <a href="{% url 'events:audit_log' %}" class="eve-btn eve-btn-sm {% if not selected_company %}eve-btn-primary{% else %}eve-btn-secondary{% endif %}">
+            All Managed Workspaces
+        </a>
+        {% for mem in user_memberships %}
+        <a href="{% url 'events:company_audit_log' company_id=mem.company.id %}" class="eve-btn eve-btn-sm {% if selected_company and selected_company.id == mem.company.id %}eve-btn-primary{% else %}eve-btn-secondary{% endif %}">
+            {{ mem.company.name }}
+        </a>
+        {% endfor %}
+    </div>
+
+    <form method="get" class="d-flex align-items-center gap-2 m-0">
+        <label for="auditActionFilter" class="visually-hidden">Filter by action</label>
+        <select name="action" id="auditActionFilter" class="form-select form-select-sm" style="max-width: 220px;" onchange="this.form.submit()">
+            <option value="">All Actions</option>
+            {% for act in available_actions %}
+            <option value="{{ act }}" {% if action_filter == act %}selected{% endif %}>{{ act }}</option>
+            {% endfor %}
+        </select>
+    </form>
+</div>
+
+<!-- Audit Log Table -->
+<section class="eve-panel overflow-hidden" aria-label="Audit Log Entries">
+    <div class="eve-panel-header">
+        <div>
+            <h2 class="eve-panel-title">Recorded Activity</h2>
+            <p class="eve-panel-subtitle">Most recent 150 operational events, role updates, and verifications</p>
+        </div>
+        <span class="eve-badge eve-badge-neutral eve-mono">{{ logs|length }} entr{{ logs|length|pluralize:"y,ies" }}</span>
+    </div>
+
+    {% if logs %}
+    <div class="table-responsive">
+        <table class="eve-data-table">
+            <thead>
+                <tr>
+                    <th>Timestamp</th>
+                    <th>Actor</th>
+                    <th>Organization</th>
+                    <th>Action</th>
+                    <th>Resource</th>
+                    <th>Summary</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for entry in logs %}
+                <tr>
+                    <td class="eve-mono" style="font-size: 12px; white-space: nowrap;">
+                        {{ entry.created_at|date:"M d, Y" }}<br>
+                        <span style="color: var(--eve-text-muted);">{{ entry.created_at|time:"g:i:s A" }}</span>
+                    </td>
+                    <td class="fw-semibold">
+                        {% if entry.actor %}{{ entry.actor.get_full_name|default:entry.actor.username }}{% else %}System{% endif %}
+                    </td>
+                    <td style="color: var(--eve-text-secondary);">{{ entry.company.name }}</td>
+                    <td><span class="eve-badge eve-badge-neutral eve-mono">{{ entry.action }}</span></td>
+                    <td class="eve-mono" style="font-size: 12px; color: var(--eve-text-muted);">
+                        {{ entry.resource_type }}{% if entry.resource_id %} #{{ entry.resource_id }}{% endif %}
+                    </td>
+                    <td style="font-size: 13px;">{{ entry.summary }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    {% include 'components/empty_state.html' with icon="bi-shield-check" title="No audit entries recorded yet" description="Operational actions such as event changes, shift assignments, attendance verifications, and role updates will appear here automatically." %}
+    {% endif %}
+</section>
+{% endblock %}

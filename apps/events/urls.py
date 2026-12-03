@@ -52,4 +52,8 @@ urlpatterns = [
     # CSV Report Exports
     path("attendance/export/", views.export_attendance_csv, name="export_attendance_csv"),
     path("analytics/export/", views.export_analytics_csv, name="export_analytics_csv"),
+
+    # Audit Trail (Owners & Managers)
+    path("audit/", views.audit_log_view, name="audit_log"),
+    path("audit/company/<int:company_id>/", views.audit_log_view, name="company_audit_log"),
 ]

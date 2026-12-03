@@ -35,7 +35,9 @@ from .services import (
     find_shift_conflicts as _find_shift_conflicts,
     get_analytics_metrics,
     get_attendance_summary,
+    get_company_audit_logs,
     get_event_task_progress,
+    log_audit_event,
     parse_time_value as _parse_time_value,
     recommend_staff_for_event,
     sort_tasks,
@@ -114,6 +116,14 @@ def company_create(request):
                 user=request.user,
                 role="OWNER",
             )
+            log_audit_event(
+                company=company,
+                actor=request.user,
+                action="COMPANY_CREATED",
+                resource_type="Company",
+                resource_id=company.id,
+                summary=f'Created organization "{company.name}"',
+            )
 
         messages.success(request, f'Company "{company.name}" created successfully! You are the Owner.')
         return redirect("events:company_list")
@@ -160,8 +170,18 @@ def company_members(request, company_id):
                     messages.error(request, err_msg)
                     return redirect("events:company_members", company_id=company.id)
 
+                old_role = target_member.role
                 target_member.role = new_role
                 target_member.save()
+                log_audit_event(
+                    company=company,
+                    actor=request.user,
+                    action="MEMBER_ROLE_CHANGED",
+                    resource_type="CompanyMember",
+                    resource_id=target_member.id,
+                    summary=f"Changed {target_member.user.username} role from {old_role} to {new_role}",
+                    metadata={"old_role": old_role, "new_role": new_role},
+                )
                 messages.success(request, f"Updated role for {target_member.user.get_full_name() or target_member.user.username} to {target_member.get_role_display()}.")
 
         elif action == "remove_member":
@@ -171,8 +191,17 @@ def company_members(request, company_id):
                 return redirect("events:company_members", company_id=company.id)
 
             username = target_member.user.username
+            target_id = target_member.id
             try:
                 target_member.delete()
+                log_audit_event(
+                    company=company,
+                    actor=request.user,
+                    action="MEMBER_REMOVED",
+                    resource_type="CompanyMember",
+                    resource_id=target_id,
+                    summary=f"Removed {username} from {company.name}",
+                )
                 messages.success(request, f"Removed {username} from {company.name}.")
             except ProtectedError:
                 messages.error(
@@ -365,6 +394,15 @@ def event_create(request):
             required_staff=required_staff,
             status=status,
         )
+        log_audit_event(
+            company=event.company,
+            actor=request.user,
+            action="EVENT_CREATED",
+            resource_type="Event",
+            resource_id=event.id,
+            summary=f'Created event "{event.title}" ({event.event_date})',
+            metadata={"status": event.status, "required_staff": event.required_staff},
+        )
         messages.success(request, f'Event "{event.title}" created successfully! Now assign team members below.')
         return redirect("events:event_detail", event_id=event.id)
 
@@ -412,6 +450,15 @@ def event_edit(request, event_id):
         if status in dict(Event.STATUS_CHOICES):
             event.status = status
         event.save()
+        log_audit_event(
+            company=event.company,
+            actor=request.user,
+            action="EVENT_UPDATED",
+            resource_type="Event",
+            resource_id=event.id,
+            summary=f'Updated event "{event.title}"',
+            metadata={"status": event.status, "required_staff": event.required_staff},
+        )
 
         messages.success(request, f'Event "{event.title}" updated successfully!')
         return redirect("events:event_detail", event_id=event.id)
@@ -433,7 +480,17 @@ def event_delete(request, event_id):
 
     if request.method == "POST":
         title = event.title
+        ev_id = event.id
+        ev_company = event.company
         event.delete()
+        log_audit_event(
+            company=ev_company,
+            actor=request.user,
+            action="EVENT_DELETED",
+            resource_type="Event",
+            resource_id=ev_id,
+            summary=f'Deleted event "{title}"',
+        )
         messages.success(request, f'Event "{title}" and all its shift assignments have been deleted.')
         return redirect("events:event_list")
 
@@ -531,8 +588,18 @@ def event_update_status(request, event_id):
     if request.method == "POST":
         new_status = request.POST.get("status")
         if new_status in dict(Event.STATUS_CHOICES):
+            old_status = event.status
             event.status = new_status
             event.save()
+            log_audit_event(
+                company=event.company,
+                actor=request.user,
+                action="EVENT_STATUS_CHANGED",
+                resource_type="Event",
+                resource_id=event.id,
+                summary=f'Changed "{event.title}" status from {old_status} to {new_status}',
+                metadata={"old_status": old_status, "new_status": new_status},
+            )
             messages.success(request, f'Event status updated to {event.get_status_display()}.')
 
     return redirect("events:event_detail", event_id=event.id)
@@ -601,7 +668,7 @@ def assignment_create(request, event_id):
             )
             return redirect("events:event_detail", event_id=event.id)
 
-        EventAssignment.objects.create(
+        assignment = EventAssignment.objects.create(
             event=event,
             member=target_member,
             assigned_role=assigned_role,
@@ -609,6 +676,14 @@ def assignment_create(request, event_id):
             start_time=start_obj,
             end_time=end_obj,
             status=status,
+        )
+        log_audit_event(
+            company=event.company,
+            actor=request.user,
+            action="ASSIGNMENT_CREATED",
+            resource_type="EventAssignment",
+            resource_id=assignment.id,
+            summary=f'Assigned {target_member.user.username} as {assigned_role} for "{event.title}"',
         )
         messages.success(request, f"Assigned {target_member.user.get_full_name() or target_member.user.username} as {assigned_role}!")
 
@@ -685,6 +760,14 @@ def assignment_update(request, assignment_id):
                 assignment.assigned_location = location
 
         assignment.save()
+        log_audit_event(
+            company=assignment.event.company,
+            actor=request.user,
+            action="ASSIGNMENT_UPDATED",
+            resource_type="EventAssignment",
+            resource_id=assignment.id,
+            summary=f'Updated assignment for {assignment.member.user.username} on "{assignment.event.title}" ({assignment.status})',
+        )
         messages.success(request, f"Assignment for {assignment.member.user.username} updated to {assignment.get_status_display()}.")
 
     return redirect("events:event_detail", event_id=assignment.event.id)
@@ -706,7 +789,18 @@ def assignment_delete(request, assignment_id):
 
     if request.method == "POST":
         username = assignment.member.user.username
+        asgn_id = assignment.id
+        ev_company = assignment.event.company
+        ev_title = assignment.event.title
         assignment.delete()
+        log_audit_event(
+            company=ev_company,
+            actor=request.user,
+            action="ASSIGNMENT_DELETED",
+            resource_type="EventAssignment",
+            resource_id=asgn_id,
+            summary=f'Removed shift assignment for {username} on "{ev_title}"',
+        )
         messages.success(request, f"Removed assignment for {username}.")
 
     return redirect("events:event_detail", event_id=event_id)
@@ -906,6 +1000,14 @@ def verify_attendance(request, record_id):
         record.verified_by = user_membership
         record.verified_at = timezone.now()
         record.save(update_fields=["status", "verified_by", "verified_at"])
+        log_audit_event(
+            company=record.assignment.event.company,
+            actor=request.user,
+            action="ATTENDANCE_VERIFIED",
+            resource_type="AttendanceRecord",
+            resource_id=record.id,
+            summary=f'Verified attendance for {record.assignment.member.user.username} on "{record.assignment.event.title}"',
+        )
         messages.success(request, f"Attendance record for {record.assignment.member.user.username} verified!")
 
     return redirect("events:attendance_dashboard")
@@ -952,12 +1054,20 @@ def attendance_correction_create(request, record_id):
             messages.warning(request, "A pending correction request already exists for this attendance record.")
             return redirect("events:attendance_dashboard")
 
-        AttendanceCorrectionRequest.objects.create(
+        correction = AttendanceCorrectionRequest.objects.create(
             attendance_record=record,
             requested_by=user_membership,
             requested_clock_in=req_in,
             requested_clock_out=req_out,
             reason=reason,
+        )
+        log_audit_event(
+            company=record.assignment.event.company,
+            actor=request.user,
+            action="ATTENDANCE_CORRECTION_REQUESTED",
+            resource_type="AttendanceCorrectionRequest",
+            resource_id=correction.id,
+            summary=f'Requested attendance correction for {record.assignment.member.user.username}: {reason}',
         )
         messages.success(request, "Attendance correction request submitted for manager review.")
 
@@ -1010,6 +1120,14 @@ def attendance_correction_review(request, correction_id):
                 correction.reviewed_at = timezone.now()
                 correction.review_notes = review_notes
                 correction.save()
+                log_audit_event(
+                    company=record.assignment.event.company,
+                    actor=request.user,
+                    action="ATTENDANCE_CORRECTION_APPROVED",
+                    resource_type="AttendanceCorrectionRequest",
+                    resource_id=correction.id,
+                    summary=f'Approved attendance correction for {record.assignment.member.user.username}',
+                )
             messages.success(request, "Attendance correction approved and timestamps updated.")
         elif action == "decline":
             correction.status = "DECLINED"
@@ -1017,6 +1135,14 @@ def attendance_correction_review(request, correction_id):
             correction.reviewed_at = timezone.now()
             correction.review_notes = review_notes
             correction.save()
+            log_audit_event(
+                company=correction.attendance_record.assignment.event.company,
+                actor=request.user,
+                action="ATTENDANCE_CORRECTION_DECLINED",
+                resource_type="AttendanceCorrectionRequest",
+                resource_id=correction.id,
+                summary=f'Declined attendance correction for {correction.attendance_record.assignment.member.user.username}',
+            )
             messages.info(request, "Attendance correction request declined.")
 
     return redirect("events:attendance_dashboard")
@@ -1179,7 +1305,7 @@ def task_create(request, event_id):
         if assigned_to_id:
             assigned_to = CompanyMember.objects.filter(id=assigned_to_id, company=event.company).first()
 
-        EventTask.objects.create(
+        task = EventTask.objects.create(
             event=event,
             title=title,
             priority=priority,
@@ -1187,6 +1313,14 @@ def task_create(request, event_id):
             due_date=due_date,
             due_time=due_time,
             updated_by=user_membership,
+        )
+        log_audit_event(
+            company=event.company,
+            actor=request.user,
+            action="TASK_CREATED",
+            resource_type="EventTask",
+            resource_id=task.id,
+            summary=f'Created task "{title}" on "{event.title}"',
         )
         messages.success(request, f'Task "{title}" added to checklist.')
 
@@ -1230,6 +1364,14 @@ def task_update(request, task_id):
             task.due_time = due_time or None
         task.updated_by = user_membership
         task.save()
+        log_audit_event(
+            company=task.event.company,
+            actor=request.user,
+            action="TASK_UPDATED",
+            resource_type="EventTask",
+            resource_id=task.id,
+            summary=f'Updated task "{task.title}" on "{task.event.title}"',
+        )
         messages.success(request, f'Task "{task.title}" updated.')
 
     return redirect("events:event_detail", event_id=task.event.id)
@@ -1260,6 +1402,14 @@ def task_toggle(request, task_id):
         task.updated_by = user_membership
         task.save()
         status_label = "completed" if task.is_completed else "marked pending"
+        log_audit_event(
+            company=task.event.company,
+            actor=request.user,
+            action="TASK_TOGGLED",
+            resource_type="EventTask",
+            resource_id=task.id,
+            summary=f'Task "{task.title}" {status_label}',
+        )
         messages.success(request, f'Task "{task.title}" {status_label}.')
 
     return redirect("events:event_detail", event_id=task.event.id)
@@ -1282,7 +1432,17 @@ def task_delete(request, task_id):
     if request.method == "POST":
         title = task.title
         event_id = task.event.id
+        ev_company = task.event.company
+        t_id = task.id
         task.delete()
+        log_audit_event(
+            company=ev_company,
+            actor=request.user,
+            action="TASK_DELETED",
+            resource_type="EventTask",
+            resource_id=t_id,
+            summary=f'Deleted task "{title}"',
+        )
         messages.success(request, f'Task "{title}" deleted.')
 
     return redirect("events:event_detail", event_id=event_id)
@@ -1514,6 +1674,14 @@ def swap_request_respond(request, request_id):
             swap_req.reviewed_by = my_member
             swap_req.reviewed_at = timezone.now()
             swap_req.save()
+            log_audit_event(
+                company=company,
+                actor=request.user,
+                action="SWAP_APPROVED",
+                resource_type="ShiftSwapRequest",
+                resource_id=swap_req.id,
+                summary=f'Approved shift swap on "{swap_req.assignment.event.title}" to {replacement.user.username}',
+            )
         messages.success(
             request,
             f"Swap approved: {replacement.user.get_full_name() or replacement.user.username} now covers {swap_req.assignment.event.title}.",
@@ -1524,6 +1692,14 @@ def swap_request_respond(request, request_id):
         swap_req.reviewed_by = my_member
         swap_req.reviewed_at = timezone.now()
         swap_req.save()
+        log_audit_event(
+            company=company,
+            actor=request.user,
+            action="SWAP_DECLINED",
+            resource_type="ShiftSwapRequest",
+            resource_id=swap_req.id,
+            summary=f'Declined shift swap on "{swap_req.assignment.event.title}"',
+        )
         messages.info(request, "Swap request declined.")
 
     else:
@@ -1636,6 +1812,51 @@ def export_analytics_csv(request):
             total_tasks,
         ])
     return response
+
+
+# ==============================================================================
+# ORGANIZATIONAL AUDIT TRAIL VIEW (OWNER / MANAGER ONLY)
+# ==============================================================================
+
+@login_required
+def audit_log_view(request, company_id=None):
+    """Display immutable organizational audit history for Owners and Managers."""
+    managed_memberships = (
+        CompanyMember.objects.filter(user=request.user, role__in=["OWNER", "MANAGER"])
+        .select_related("company")
+        .order_by("company__name")
+    )
+    managed_company_ids = list(managed_memberships.values_list("company_id", flat=True))
+    if not managed_company_ids:
+        return HttpResponseForbidden("Only Owners and Managers can view the organizational audit trail.")
+
+    selected_company = None
+    if company_id:
+        if company_id not in managed_company_ids:
+            return HttpResponseForbidden("You do not have permission to view audit logs for this organization.")
+        selected_company = get_object_or_404(Company, id=company_id)
+        target_company_ids = [selected_company.id]
+    else:
+        target_company_ids = managed_company_ids
+
+    action_filter = request.GET.get("action", "").strip()
+    logs = get_company_audit_logs(target_company_ids, action_filter=action_filter or None, limit=150)
+
+    available_actions = list(
+        AuditLog.objects.filter(company_id__in=target_company_ids)
+        .values_list("action", flat=True)
+        .distinct()
+        .order_by("action")
+    )
+
+    context = {
+        "user_memberships": managed_memberships,
+        "selected_company": selected_company,
+        "logs": logs,
+        "action_filter": action_filter,
+        "available_actions": available_actions,
+    }
+    return render(request, "events/audit_log.html", context)
 
 
 

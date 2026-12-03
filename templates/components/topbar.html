@@ -20,6 +20,7 @@
                 {% elif 'availability' in request.resolver_match.url_name %}Availability
                 {% elif 'swap' in request.resolver_match.url_name %}Shift Swaps
                 {% elif 'analytics' in request.resolver_match.url_name %}Analytics &amp; Reports
+                {% elif 'audit' in request.resolver_match.url_name %}Audit Trail
                 {% elif request.resolver_match.app_name == 'userprofile' %}My Profile
                 {% elif request.resolver_match.app_name == 'usersettings' %}Settings
                 {% else %}Workspace{% endif %}
