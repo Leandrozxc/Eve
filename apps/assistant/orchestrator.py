@@ -9,6 +9,11 @@ import re
 from django.urls import reverse
 
 from apps.events.permissions import get_user_highest_role, get_user_managed_company_ids
+from .actions import (
+    tool_propose_assign_staff,
+    tool_propose_create_task,
+    tool_propose_update_event,
+)
 from .intelligence import (
     tool_assess_event_readiness,
     tool_get_event_summary,
@@ -63,13 +68,28 @@ def _route_to_tool(user, message, conversation=None):
     """Deterministically select the right read-only tool, intelligence tool, or NL preview."""
     q = (message or "").strip().lower()
 
-    # 0. Natural-language event creation (preview + confirmation)
-    if (
-        re.match(r"^(?:please\s+)?(?:create|schedule|plan|add|set\s+up)\b", q)
-        and not any(h in q for h in ("how do i", "how to"))
-        and any(w in q for w in ("event", "seminar", "workshop", "gala", "concert", "expo", "meeting", "conference", "shift", "tomorrow", "friday", "saturday", "monday", "tuesday", "wednesday", "thursday", "sunday", "from "))
-    ):
-        return tool_propose_nl_event_creation(user, conversation, message)
+    # 0. Controlled AI write actions (preview + explicit confirmation)
+    if not any(h in q for h in ("how do i", "how to", "how does")):
+        # 0a. Assign staff to event
+        if re.match(r"^(?:please\s+)?(?:assign|reassign)\b", q):
+            return tool_propose_assign_staff(user, conversation, message)
+
+        # 0b. Create event task
+        if re.match(r"^(?:please\s+)?(?:add|create)\b", q) and "task" in q:
+            return tool_propose_create_task(user, conversation, message)
+
+        # 0c. Update event details (status, location, required staff)
+        if re.match(r"^(?:please\s+)?(?:update|change|set|move)\b", q) and any(
+            w in q for w in ("status", "location", "venue", "required staff", "staff to", "crew to", "completed", "cancelled", "upcoming", "draft")
+        ):
+            return tool_propose_update_event(user, conversation, message)
+
+        # 0d. Natural-language event creation
+        if (
+            re.match(r"^(?:please\s+)?(?:create|schedule|plan|add|set\s+up)\b", q)
+            and any(w in q for w in ("event", "seminar", "workshop", "gala", "concert", "expo", "meeting", "conference", "shift", "tomorrow", "friday", "saturday", "monday", "tuesday", "wednesday", "thursday", "sunday", "from "))
+        ):
+            return tool_propose_nl_event_creation(user, conversation, message)
 
     # 0b. Deterministic Event Readiness Assessment ("Is this event ready?", "readiness of ...")
     if any(k in q for k in ("ready", "readiness")):

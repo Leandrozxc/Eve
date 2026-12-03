@@ -654,4 +654,6 @@ def execute_action_proposal(user, proposal_id, decision):
             "actions": actions,
         }, None, 200
 
-    return None, f"Unsupported action type: {proposal.action_type}", 400
+    from apps.assistant.actions import execute_controlled_action
+
+    return execute_controlled_action(user, membership, proposal)
