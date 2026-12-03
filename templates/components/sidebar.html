@@ -1,8 +1,12 @@
+{% load static %}
 <aside class="eve-sidebar" id="eveSidebar" aria-label="Workspace Navigation">
     <div class="eve-sidebar-header">
         <a class="eve-sidebar-brand" href="{% url 'home:home' %}" aria-label="Eve Overview">
-            <span class="eve-sidebar-brand-mark"><i class="bi bi-clock-history" aria-hidden="true"></i></span>
-            <span class="eve-sidebar-brand-text">Eve</span>
+            <img src="{% static 'images/eve-mark.png' %}" alt="" class="eve-logo-mark-img" width="32" height="32">
+            <span class="eve-sidebar-brand-text eve-wordmark-wrap">
+                <img src="{% static 'images/eve-wordmark-light.png' %}" alt="Eve" class="eve-wordmark-img eve-wordmark-light" height="18">
+                <img src="{% static 'images/eve-wordmark-dark.png' %}" alt="Eve" class="eve-wordmark-img eve-wordmark-dark" height="18">
+            </span>
         </a>
         <button type="button" class="eve-sidebar-collapse-btn" id="eveSidebarCollapseBtn" aria-expanded="true" aria-controls="eveSidebar" title="Collapse sidebar">
             <i class="bi bi-chevron-double-left" aria-hidden="true"></i>

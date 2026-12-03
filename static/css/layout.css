@@ -476,3 +476,42 @@ body.eve-body {
         max-width: 100% !important;
     }
 }
+
+
+/* ==========================================================================
+   EVE BRAND ASSETS — DIFFERENTIATED MARK & THEME-AWARE WORDMARK
+   ========================================================================== */
+.eve-logo-mark-img {
+    display: inline-block;
+    object-fit: contain;
+    flex-shrink: 0;
+}
+
+.eve-wordmark-wrap {
+    display: inline-flex;
+    align-items: center;
+    line-height: 1;
+}
+
+.eve-wordmark-img {
+    width: auto;
+    object-fit: contain;
+}
+
+.eve-wordmark-light {
+    display: inline-block;
+}
+
+.eve-wordmark-dark {
+    display: none;
+}
+
+[data-theme="dark"] .eve-wordmark-light,
+[data-bs-theme="dark"] .eve-wordmark-light {
+    display: none;
+}
+
+[data-theme="dark"] .eve-wordmark-dark,
+[data-bs-theme="dark"] .eve-wordmark-dark {
+    display: inline-block;
+}

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load static %}
 
 {% block title %}Create Your Eve Account{% endblock %}
 
@@ -7,9 +8,7 @@
     <div class="eve-panel w-100" style="max-width: 480px;">
         <div class="eve-panel-body p-4 p-sm-5">
             <div class="mb-4">
-                <span class="eve-sidebar-brand-mark mb-3" style="width: 38px; height: 38px; font-size: 18px;" aria-hidden="true">
-                    <i class="bi bi-person-plus-fill"></i>
-                </span>
+                <img src="{% static 'images/eve-mark.png' %}" alt="Eve" class="eve-logo-mark-img mb-3" width="46" height="46">
                 <h1 class="h4 fw-bold mb-1" style="letter-spacing: -0.02em;">Create your Eve account</h1>
                 <p class="mb-0" style="font-size: 13.5px; color: var(--eve-text-secondary);">Set up your profile and launch your organization workspace.</p>
             </div>
