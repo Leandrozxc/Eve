@@ -4,7 +4,8 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.events.permissions import get_user_highest_role
-from .models import AssistantConversation
+from .intelligence import execute_action_proposal
+from .models import AssistantActionProposal, AssistantConversation
 from .orchestrator import (
     get_or_create_active_conversation,
     get_starter_prompts_for_user,
@@ -26,6 +27,7 @@ def assistant_history_api(request):
             "permission_denied": m.structured_data.get("permission_denied", False),
             "items": m.structured_data.get("items", []),
             "actions": m.structured_data.get("actions", []),
+            "proposal": m.structured_data.get("proposal"),
             "created_at": m.created_at.strftime("%I:%M %p"),
         }
         for m in conversation.messages.all()[:40]
@@ -75,3 +77,19 @@ def assistant_reset_api(request):
         "messages": [],
         "starter_prompts": get_starter_prompts_for_user(request.user),
     })
+
+
+@login_required
+@require_POST
+def assistant_action_respond_api(request, proposal_id):
+    """Explicitly confirm or cancel a pending Eve Assistant action proposal."""
+    try:
+        payload = json.loads(request.body.decode("utf-8")) if request.body else {}
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid JSON payload."}, status=400)
+
+    decision = (payload.get("decision") or "").strip().lower()
+    result, error, status_code = execute_action_proposal(request.user, proposal_id, decision)
+    if error:
+        return JsonResponse({"error": error}, status=status_code)
+    return JsonResponse(result, status=status_code)

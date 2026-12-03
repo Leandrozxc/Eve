@@ -9,6 +9,12 @@ import re
 from django.urls import reverse
 
 from apps.events.permissions import get_user_highest_role, get_user_managed_company_ids
+from .intelligence import (
+    tool_assess_event_readiness,
+    tool_get_event_summary,
+    tool_get_smart_recommendations,
+    tool_propose_nl_event_creation,
+)
 from .knowledge import lookup_platform_knowledge
 from .models import AssistantConversation, AssistantMessage
 from .provider import synthesize_reply
@@ -53,9 +59,29 @@ def get_starter_prompts_for_user(user):
     ]
 
 
-def _route_to_tool(user, message):
-    """Deterministically select the right read-only tool or knowledge topic for a query."""
+def _route_to_tool(user, message, conversation=None):
+    """Deterministically select the right read-only tool, intelligence tool, or NL preview."""
     q = (message or "").strip().lower()
+
+    # 0. Natural-language event creation (preview + confirmation)
+    if (
+        re.match(r"^(?:please\s+)?(?:create|schedule|plan|add|set\s+up)\b", q)
+        and not any(h in q for h in ("how do i", "how to"))
+        and any(w in q for w in ("event", "seminar", "workshop", "gala", "concert", "expo", "meeting", "conference", "shift", "tomorrow", "friday", "saturday", "monday", "tuesday", "wednesday", "thursday", "sunday", "from "))
+    ):
+        return tool_propose_nl_event_creation(user, conversation, message)
+
+    # 0b. Deterministic Event Readiness Assessment ("Is this event ready?", "readiness of ...")
+    if any(k in q for k in ("ready", "readiness")):
+        return tool_assess_event_readiness(user, message)
+
+    # 0c. Smart Proactive Recommendations ("recommendations", "what should i fix", "operational problems")
+    if any(k in q for k in ("recommend", "suggest", "bottleneck", "operational problem", "what should i fix")):
+        return tool_get_smart_recommendations(user)
+
+    # 0d. Individual Event Summary ("summarize Concert Night", "summary of event #2")
+    if ("summarize" in q or "summary of" in q) and not any(k in q for k in ("attendance", "analytic", "operation", "audit")):
+        return tool_get_event_summary(user, message)
 
     # 1. Explicit "how to" / platform knowledge questions
     is_how_to = any(
@@ -206,8 +232,13 @@ def handle_assistant_message(user, message_text, conversation_id=None):
         content=clean_text,
     )
 
-    tool_result = _route_to_tool(user, clean_text)
-    reply_text = synthesize_reply(clean_text, tool_result)
+    tool_result = _route_to_tool(user, clean_text, conversation=conversation)
+    # Never let LLM rewrite confirmation previews; keep exact structured preview text
+    reply_text = (
+        tool_result.get("summary", "")
+        if tool_result.get("proposal")
+        else synthesize_reply(clean_text, tool_result)
+    )
 
     assistant_msg = AssistantMessage.objects.create(
         conversation=conversation,
@@ -218,6 +249,7 @@ def handle_assistant_message(user, message_text, conversation_id=None):
             "permission_denied": tool_result.get("permission_denied", False),
             "items": tool_result.get("items", []),
             "actions": tool_result.get("actions", []),
+            "proposal": tool_result.get("proposal"),
         },
     )
     conversation.save(update_fields=["updated_at"])
@@ -230,4 +262,5 @@ def handle_assistant_message(user, message_text, conversation_id=None):
         "permission_denied": tool_result.get("permission_denied", False),
         "items": tool_result.get("items", []),
         "actions": tool_result.get("actions", []),
+        "proposal": tool_result.get("proposal"),
     }, None
