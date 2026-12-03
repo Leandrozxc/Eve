@@ -75,6 +75,10 @@ class Event(models.Model):
     start_time = models.TimeField()
     end_time = models.TimeField()
     location = models.CharField(max_length=150)
+    required_staff = models.PositiveIntegerField(
+        default=1,
+        help_text="Target number of staff shifts needed for this event.",
+    )
     status = models.CharField(
         max_length=20,
         choices=STATUS_CHOICES,
@@ -156,11 +160,21 @@ class AttendanceRecord(models.Model):
     )
     verified_at = models.DateTimeField(null=True, blank=True)
 
+    def worked_minutes(self):
+        if not self.clock_out_time:
+            return 0
+        diff = self.clock_out_time - self.clock_in_time
+        return max(0, int(diff.total_seconds() // 60))
+
+    def worked_hours(self):
+        return round(self.worked_minutes() / 60.0, 2)
+
     def duration_display(self):
         if not self.clock_out_time:
             return "In progress"
         diff = self.clock_out_time - self.clock_in_time
-        hours, remainder = divmod(int(diff.total_seconds()), 3600)
+        total_seconds = max(0, int(diff.total_seconds()))
+        hours, remainder = divmod(total_seconds, 3600)
         minutes, _ = divmod(remainder, 60)
         return f"{hours}h {minutes}m"
 
@@ -224,6 +238,12 @@ class EventTask(models.Model):
         ("HIGH", "High"),
         ("URGENT", "Urgent"),
     ]
+    PRIORITY_WEIGHT = {
+        "URGENT": 4,
+        "HIGH": 3,
+        "MEDIUM": 2,
+        "LOW": 1,
+    }
 
     event = models.ForeignKey(
         Event,
@@ -252,15 +272,70 @@ class EventTask(models.Model):
         blank=True,
         related_name="completed_tasks",
     )
+    due_date = models.DateField(null=True, blank=True)
     due_time = models.TimeField(null=True, blank=True)
+    updated_by = models.ForeignKey(
+        CompanyMember,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="updated_tasks",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ["is_completed", "-priority", "created_at"]
+        ordering = ["is_completed", "created_at"]
+
+    def priority_weight(self):
+        return self.PRIORITY_WEIGHT.get(self.priority, 0)
 
     def __str__(self):
         status = "Done" if self.is_completed else "Pending"
         return f"[{status}] {self.title} ({self.event.title})"
+
+
+class AttendanceCorrectionRequest(models.Model):
+    STATUS_CHOICES = [
+        ("PENDING", "Pending"),
+        ("APPROVED", "Approved"),
+        ("DECLINED", "Declined"),
+    ]
+
+    attendance_record = models.ForeignKey(
+        AttendanceRecord,
+        on_delete=models.CASCADE,
+        related_name="correction_requests",
+    )
+    requested_by = models.ForeignKey(
+        CompanyMember,
+        on_delete=models.CASCADE,
+        related_name="attendance_corrections_requested",
+    )
+    requested_clock_in = models.DateTimeField(null=True, blank=True)
+    requested_clock_out = models.DateTimeField(null=True, blank=True)
+    reason = models.CharField(max_length=255)
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default="PENDING",
+    )
+    reviewed_by = models.ForeignKey(
+        CompanyMember,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="attendance_corrections_reviewed",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_notes = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Correction({self.attendance_record_id}: {self.get_status_display()})"
 
 
 class ShiftSwapRequest(models.Model):
