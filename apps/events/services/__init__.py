@@ -27,6 +27,9 @@ from .audit import (
     get_company_audit_logs,
     log_audit_event,
 )
+from .readiness import (
+    assess_event_readiness,
+)
 
 __all__ = [
     "parse_time_value",
@@ -46,4 +49,5 @@ __all__ = [
     "get_command_center_summary",
     "log_audit_event",
     "get_company_audit_logs",
+    "assess_event_readiness",
 ]
