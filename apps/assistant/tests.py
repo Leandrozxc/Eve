@@ -297,3 +297,104 @@ class EveAssistantPhase3Test(TestCase):
             content_type="application/json",
         )
         self.assertEqual(dup_resp.status_code, 400)
+
+    def test_phase5_assign_staff_validates_conflicts_and_requires_confirmation(self):
+        from apps.events.models import AuditLog
+
+        staff2 = User.objects.create_user(username="ai_staff2_a", first_name="Elena", last_name="Crew", password="pw")
+        staff2_m = CompanyMember.objects.create(company=self.org_a, user=staff2, role="STAFF")
+
+        # Staff denied
+        self.client.login(username="ai_staff_a", password="pw")
+        self.assertTrue(
+            self._chat("Assign Elena Crew to Alpha Tech Expo as Sound Tech").json()["permission_denied"]
+        )
+
+        # Owner proposes assignment -> PENDING, not assigned yet
+        self.client.login(username="ai_owner_a", password="pw")
+        resp = self._chat("Assign Elena Crew to Alpha Tech Expo as Sound Tech")
+        data = resp.json()
+        self.assertEqual(data["tool_used"], "propose_assign_staff")
+        self.assertIsNotNone(data.get("proposal"))
+        self.assertFalse(EventAssignment.objects.filter(event=self.event_a, member=staff2_m).exists())
+
+        # Owner B cannot hijack Owner A's proposal
+        prop_id = data["proposal"]["id"]
+        self.client.login(username="ai_owner_b", password="pw")
+        hijack = self.client.post(
+            reverse("assistant:action_respond_api", kwargs={"proposal_id": prop_id}),
+            data=json.dumps({"decision": "confirm"}),
+            content_type="application/json",
+        )
+        self.assertEqual(hijack.status_code, 404)
+
+        # Owner A confirms -> assignment + audit log created
+        self.client.login(username="ai_owner_a", password="pw")
+        conf = self.client.post(
+            reverse("assistant:action_respond_api", kwargs={"proposal_id": prop_id}),
+            data=json.dumps({"decision": "confirm"}),
+            content_type="application/json",
+        )
+        self.assertEqual(conf.status_code, 200)
+        self.assertTrue(
+            EventAssignment.objects.filter(
+                event=self.event_a, member=staff2_m, assigned_role="Sound Tech"
+            ).exists()
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(company=self.org_a, action="ASSIGNMENT_CREATED").exists()
+        )
+
+        # Overlapping shift conflict blocked on a second event
+        ev_overlap = Event.objects.create(
+            company=self.org_a,
+            created_by=self.owner_a_m,
+            title="Parallel Expo",
+            event_date=self.future_date,
+            start_time=time(10, 0),
+            end_time=time(14, 0),
+            location="Side Hall",
+            status="UPCOMING",
+        )
+        conflict_resp = self._chat("Assign Elena Crew to Parallel Expo as Usher")
+        self.assertIsNone(conflict_resp.json().get("proposal"))
+        self.assertFalse(EventAssignment.objects.filter(event=ev_overlap, member=staff2_m).exists())
+
+    def test_phase5_create_task_and_update_event_with_confirmation(self):
+        from apps.events.models import AuditLog
+
+        self.client.login(username="ai_owner_a", password="pw")
+
+        # 1. Create Task preview -> confirm
+        task_resp = self._chat("Add a high priority task to Alpha Tech Expo: Inspect stage lights")
+        task_data = task_resp.json()
+        self.assertEqual(task_data["tool_used"], "propose_create_task")
+        prop_id = task_data["proposal"]["id"]
+        self.assertFalse(EventTask.objects.filter(event=self.event_a, title="Inspect stage lights").exists())
+
+        conf_task = self.client.post(
+            reverse("assistant:action_respond_api", kwargs={"proposal_id": prop_id}),
+            data=json.dumps({"decision": "confirm"}),
+            content_type="application/json",
+        )
+        self.assertEqual(conf_task.status_code, 200)
+        self.assertTrue(
+            EventTask.objects.filter(event=self.event_a, title="Inspect stage lights", priority="HIGH").exists()
+        )
+        self.assertTrue(AuditLog.objects.filter(company=self.org_a, action="TASK_CREATED").exists())
+
+        # 2. Update Event preview -> confirm
+        upd_resp = self._chat("Update Alpha Tech Expo required staff to 6")
+        upd_data = upd_resp.json()
+        self.assertEqual(upd_data["tool_used"], "propose_update_event")
+        upd_id = upd_data["proposal"]["id"]
+
+        conf_upd = self.client.post(
+            reverse("assistant:action_respond_api", kwargs={"proposal_id": upd_id}),
+            data=json.dumps({"decision": "confirm"}),
+            content_type="application/json",
+        )
+        self.assertEqual(conf_upd.status_code, 200)
+        self.event_a.refresh_from_db()
+        self.assertEqual(self.event_a.required_staff, 6)
+        self.assertTrue(AuditLog.objects.filter(company=self.org_a, action="EVENT_UPDATED").exists())
