@@ -213,17 +213,11 @@ def company_members(request, company_id):
 
     assignment_filter = request.GET.get("filter", "all")
 
-    # 1. SQL JOIN Implementation:
-    # Retrieves company members and their associated auth_user records in a single query    
     members = company.members.select_related("user").order_by("role", "-joined_at")
-
-    # 2. SQL SUBQUERY Implementation:
-    # Inner query: finds member_ids with shift assignments for this company
     assigned_member_ids = EventAssignment.objects.filter(
         event__company=company
     ).values("member_id")
 
-    # Outer query: filter or exclude members whose id is in the subquery
     if assignment_filter == "assigned":
         members = members.filter(id__in=Subquery(assigned_member_ids))
     elif assignment_filter == "unassigned":
