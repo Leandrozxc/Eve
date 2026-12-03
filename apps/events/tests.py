@@ -737,6 +737,228 @@ class RedesignedUIRegressionTest(TestCase):
             self.assertContains(resp, "eve-topbar")
 
 
+class Phase1CorePlatformTest(TestCase):
+    def setUp(self):
+        from datetime import datetime, timedelta
+        from django.utils import timezone
+        from apps.events.models import AttendanceCorrectionRequest
+
+        self.AttendanceCorrectionRequest = AttendanceCorrectionRequest
+        self.timedelta = timedelta
+        self.timezone = timezone
+        self.datetime = datetime
+
+        self.owner = User.objects.create_user(username="p1_owner", password="pw")
+        self.staff1 = User.objects.create_user(username="p1_staff1", password="pw")
+        self.staff2 = User.objects.create_user(username="p1_staff2", password="pw")
+        self.company = Company.objects.create(name="OpsCo")
+        self.owner_m = CompanyMember.objects.create(company=self.company, user=self.owner, role="OWNER")
+        self.staff1_m = CompanyMember.objects.create(company=self.company, user=self.staff1, role="STAFF")
+        self.staff2_m = CompanyMember.objects.create(company=self.company, user=self.staff2, role="STAFF")
+
+        self.future_date = date.today() + timedelta(days=5)
+        self.past_date = date.today() - timedelta(days=2)
+
+        self.event = Event.objects.create(
+            company=self.company,
+            created_by=self.owner_m,
+            title="Keynote Expo",
+            event_date=self.future_date,
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+            location="Expo Hall",
+            required_staff=3,
+            status="UPCOMING",
+        )
+        self.client.login(username="p1_owner", password="pw")
+
+    def test_command_center_detects_understaffed_events_and_overdue_tasks(self):
+        # 1 assignment vs required_staff=3 -> 2 open slots
+        EventAssignment.objects.create(
+            event=self.event,
+            member=self.staff1_m,
+            assigned_role="Coordinator",
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+            status="CONFIRMED",
+        )
+        # Overdue task (due_date in the past)
+        EventTask.objects.create(
+            event=self.event,
+            title="Confirm AV cables",
+            priority="HIGH",
+            assigned_to=self.staff1_m,
+            due_date=self.past_date,
+            due_time=time(12, 0),
+        )
+        resp = self.client.get(reverse("home:home"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context["understaffed_events_count"], 1)
+        self.assertEqual(resp.context["open_positions_count"], 2)
+        self.assertEqual(resp.context["overdue_tasks_count"], 1)
+        self.assertContains(resp, "Understaffed Upcoming Events")
+        self.assertContains(resp, "Confirm AV cables")
+
+    def test_staff_recommendations_rank_available_ahead_of_unavailable(self):
+        from apps.events.services import recommend_staff_for_event
+
+        MemberAvailability.objects.create(
+            member=self.staff1_m,
+            availability_type="UNAVAILABLE",
+            specific_date=self.future_date,
+            reason="Leave",
+        )
+        MemberAvailability.objects.create(
+            member=self.staff2_m,
+            availability_type="AVAILABLE",
+            specific_date=self.future_date,
+        )
+        ranked = recommend_staff_for_event(self.event)
+        ids = [m.id for m in ranked]
+        self.assertLess(ids.index(self.staff2_m.id), ids.index(self.staff1_m.id))
+        self.assertEqual(ranked[0].recommendation_tag, "Recommended")
+
+    def test_swap_approval_blocks_conflicting_replacement(self):
+        other_event = Event.objects.create(
+            company=self.company,
+            created_by=self.owner_m,
+            title="Parallel Workshop",
+            event_date=self.future_date,
+            start_time=time(10, 0),
+            end_time=time(14, 0),
+            location="Room 2",
+            status="UPCOMING",
+        )
+        a1 = EventAssignment.objects.create(
+            event=self.event,
+            member=self.staff1_m,
+            assigned_role="Host",
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+            status="CONFIRMED",
+        )
+        # staff2 already has an overlapping shift
+        EventAssignment.objects.create(
+            event=other_event,
+            member=self.staff2_m,
+            assigned_role="Tech",
+            start_time=time(10, 0),
+            end_time=time(14, 0),
+            status="CONFIRMED",
+        )
+        swap = ShiftSwapRequest.objects.create(
+            assignment=a1,
+            requested_by=self.staff1_m,
+            target_member=self.staff2_m,
+            reason="Conflict test",
+        )
+        self.client.post(
+            reverse("events:swap_request_respond", kwargs={"request_id": swap.id}),
+            {"action": "approve"},
+        )
+        swap.refresh_from_db()
+        a1.refresh_from_db()
+        self.assertEqual(swap.status, "PENDING")
+        self.assertEqual(a1.member, self.staff1_m)
+
+    def test_attendance_intelligence_and_correction_workflow(self):
+        from apps.events.services import evaluate_attendance_record
+
+        past_event = Event.objects.create(
+            company=self.company,
+            created_by=self.owner_m,
+            title="Past Shift",
+            event_date=self.past_date,
+            start_time=time(9, 0),
+            end_time=time(13, 0),
+            location="Hall",
+            status="COMPLETED",
+        )
+        assignment = EventAssignment.objects.create(
+            event=past_event,
+            member=self.staff1_m,
+            assigned_role="Staff",
+            start_time=time(9, 0),
+            end_time=time(13, 0),
+            status="CONFIRMED",
+        )
+        rec = AttendanceRecord.objects.create(assignment=assignment, status="CLOCKED_IN")
+        late_dt = self.timezone.make_aware(self.datetime.combine(self.past_date, time(9, 30)))
+        AttendanceRecord.objects.filter(id=rec.id).update(clock_in_time=late_dt)
+        rec.refresh_from_db()
+
+        evaluate_attendance_record(rec)
+        self.assertTrue(rec.is_late)
+        self.assertEqual(rec.late_minutes, 30)
+        self.assertTrue(rec.is_missing_clock_out)
+
+        # Staff requests correction
+        self.client.login(username="p1_staff1", password="pw")
+        out_str = f"{self.past_date.isoformat()}T13:00"
+        self.client.post(
+            reverse("events:attendance_correction_create", kwargs={"record_id": rec.id}),
+            {"requested_clock_out": out_str, "reason": "Forgot to clock out"},
+        )
+        corr = self.AttendanceCorrectionRequest.objects.get(attendance_record=rec)
+        self.assertEqual(corr.status, "PENDING")
+
+        # Manager approves correction
+        self.client.login(username="p1_owner", password="pw")
+        self.client.post(
+            reverse("events:attendance_correction_review", kwargs={"correction_id": corr.id}),
+            {"action": "approve"},
+        )
+        corr.refresh_from_db()
+        rec.refresh_from_db()
+        self.assertEqual(corr.status, "APPROVED")
+        self.assertIsNotNone(rec.clock_out_time)
+        self.assertEqual(rec.status, "CLOCKED_OUT")
+        self.assertEqual(rec.worked_hours(), 3.5)
+
+    def test_task_priority_sorting_and_update(self):
+        from apps.events.services import sort_tasks
+
+        t_low = EventTask.objects.create(event=self.event, title="Low", priority="LOW")
+        t_high = EventTask.objects.create(event=self.event, title="High", priority="HIGH")
+        t_urgent = EventTask.objects.create(event=self.event, title="Urgent", priority="URGENT")
+        t_med = EventTask.objects.create(event=self.event, title="Med", priority="MEDIUM")
+
+        ordered = sort_tasks(self.event.tasks.select_related("event").all())
+        self.assertEqual(
+            [t.priority for t in ordered],
+            ["URGENT", "HIGH", "MEDIUM", "LOW"],
+        )
+
+        # Reassign via task_update
+        self.client.post(
+            reverse("events:task_update", kwargs={"task_id": t_high.id}),
+            {"assigned_to": self.staff2_m.id, "priority": "URGENT"},
+        )
+        t_high.refresh_from_db()
+        self.assertEqual(t_high.assigned_to, self.staff2_m)
+        self.assertEqual(t_high.priority, "URGENT")
+        self.assertEqual(t_high.updated_by, self.owner_m)
+
+    def test_analytics_metrics_calculations(self):
+        from apps.events.services import get_analytics_metrics
+
+        EventAssignment.objects.create(
+            event=self.event,
+            member=self.staff1_m,
+            assigned_role="Lead",
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+            status="CONFIRMED",
+        )
+        metrics = get_analytics_metrics([self.company.id])
+        self.assertEqual(metrics["total_required_slots"], 3)
+        self.assertEqual(metrics["total_filled_slots"], 1)
+        self.assertEqual(metrics["staffing_efficiency_rate"], 33)
+        self.assertTrue(len(metrics["staff_workload"]) >= 1)
+        self.assertEqual(metrics["staff_workload"][0]["member"], self.staff1_m)
+        self.assertEqual(metrics["staff_workload"][0]["total_shifts"], 1)
+
+
 
 
 
