@@ -30,6 +30,27 @@ def get_user_managed_company_ids(user):
     )
 
 
+def get_user_owner_company_ids(user):
+    """Return list of company IDs where the user holds the OWNER role."""
+    return list(
+        get_user_memberships(user)
+        .filter(role="OWNER")
+        .values_list("company_id", flat=True)
+    )
+
+
+def get_user_highest_role(user):
+    """Return the user's highest organizational role: 'OWNER', 'MANAGER', 'STAFF', or None."""
+    roles = set(get_user_memberships(user).values_list("role", flat=True))
+    if "OWNER" in roles:
+        return "OWNER"
+    if "MANAGER" in roles:
+        return "MANAGER"
+    if "STAFF" in roles:
+        return "STAFF"
+    return None
+
+
 def get_membership(user, company):
     """Return the user's CompanyMember record for a company, or None."""
     if not user or not user.is_authenticated or not company:

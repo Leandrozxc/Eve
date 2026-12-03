@@ -228,6 +228,10 @@
             if (!resp.ok) throw new Error("Unable to load conversation history.");
             const data = await resp.json();
             conversationId = data.conversation_id;
+            const subtitleEl = document.querySelector(".eve-chat-subtitle");
+            if (subtitleEl && data.user_role) {
+                subtitleEl.textContent = "Your AI Assistant · " + data.user_role;
+            }
             renderPrompts(data.starter_prompts || []);
             clearThread();
             if (Array.isArray(data.messages) && data.messages.length > 0) {

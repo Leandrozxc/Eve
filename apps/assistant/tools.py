@@ -13,6 +13,8 @@ from django.urls import reverse
 
 from apps.events.models import (
     AttendanceRecord,
+    Company,
+    CompanyMember,
     Event,
     EventAssignment,
     EventTask,
@@ -20,7 +22,9 @@ from apps.events.models import (
 )
 from apps.events.permissions import (
     get_user_company_ids,
+    get_user_highest_role,
     get_user_managed_company_ids,
+    get_user_owner_company_ids,
 )
 from apps.events.services import (
     detect_company_scheduling_conflicts,
@@ -28,6 +32,7 @@ from apps.events.services import (
     get_analytics_metrics,
     get_attendance_summary,
     get_command_center_summary,
+    get_company_audit_logs,
     is_task_overdue,
     sort_tasks,
 )
@@ -36,10 +41,14 @@ from apps.events.services import (
 def _user_scope(user):
     company_ids = get_user_company_ids(user)
     managed_ids = get_user_managed_company_ids(user)
+    owner_ids = get_user_owner_company_ids(user)
     return {
         "company_ids": company_ids,
         "managed_ids": managed_ids,
+        "owner_ids": owner_ids,
+        "is_owner": bool(owner_ids),
         "is_manager": bool(managed_ids),
+        "highest_role": get_user_highest_role(user),
     }
 
 
@@ -590,4 +599,94 @@ def tool_get_operations_brief(user, conflicts_only=False):
         "summary": summary,
         "items": [],
         "actions": [{"label": "Open Overview", "url": reverse("home:home")}],
+    }
+
+
+def tool_get_audit_summary(user):
+    """Retrieve recent organizational audit trail entries (OWNER only)."""
+    scope = _user_scope(user)
+    if not scope["is_owner"]:
+        role_label = (scope["highest_role"] or "Staff").title()
+        return {
+            "tool": "get_audit_summary",
+            "ok": False,
+            "permission_denied": True,
+            "summary": (
+                f"Audit trail and governance history commands are restricted to **Owners** only. "
+                f"As a **{role_label}**, you do not have access to executive audit summaries via Eve."
+            ),
+            "items": [],
+            "actions": [{"label": "Open Overview", "url": reverse("home:home")}],
+        }
+
+    logs = get_company_audit_logs(scope["owner_ids"], limit=8)
+    if not logs:
+        return {
+            "tool": "get_audit_summary",
+            "ok": True,
+            "permission_denied": False,
+            "summary": "No audit trail entries have been recorded yet for the organizations you own.",
+            "items": [],
+            "actions": [{"label": "Open Audit Trail", "url": reverse("events:audit_log")}],
+        }
+
+    items = [
+        {
+            "title": f"{entry.action} — {entry.company.name}",
+            "subtitle": f"By {entry.actor.username if entry.actor else 'System'} · {entry.created_at.strftime('%b %d, %I:%M %p')}",
+            "meta": entry.summary,
+            "url": reverse("events:audit_log"),
+        }
+        for entry in logs
+    ]
+    return {
+        "tool": "get_audit_summary",
+        "ok": True,
+        "permission_denied": False,
+        "summary": f"Showing the **{len(logs)}** most recent governance and operational audit log entries across your owned organizations.",
+        "items": items,
+        "actions": [{"label": "Open Full Audit Trail", "url": reverse("events:audit_log")}],
+    }
+
+
+def tool_get_organization_overview(user):
+    """Retrieve organization roster and role breakdown (OWNER only)."""
+    scope = _user_scope(user)
+    if not scope["is_owner"]:
+        role_label = (scope["highest_role"] or "Staff").title()
+        return {
+            "tool": "get_organization_overview",
+            "ok": False,
+            "permission_denied": True,
+            "summary": (
+                f"Organization-wide role and governance overviews are restricted to **Owners** only. "
+                f"Your current role is **{role_label}**."
+            ),
+            "items": [],
+            "actions": [{"label": "Organizations", "url": reverse("events:company_list")}],
+        }
+
+    companies = list(Company.objects.filter(id__in=scope["owner_ids"]).prefetch_related("members__user"))
+    items = []
+    total_members = 0
+    for comp in companies:
+        members = list(comp.members.all())
+        owners = sum(1 for m in members if m.role == "OWNER")
+        managers = sum(1 for m in members if m.role == "MANAGER")
+        staff = sum(1 for m in members if m.role == "STAFF")
+        total_members += len(members)
+        items.append({
+            "title": comp.name,
+            "subtitle": f"{len(members)} member(s) total",
+            "meta": f"{owners} Owner(s) · {managers} Manager(s) · {staff} Staff",
+            "url": reverse("events:company_members", kwargs={"company_id": comp.id}),
+        })
+
+    return {
+        "tool": "get_organization_overview",
+        "ok": True,
+        "permission_denied": False,
+        "summary": f"You own **{len(companies)}** organization(s) with **{total_members}** total team member(s).",
+        "items": items,
+        "actions": [{"label": "Manage Organizations", "url": reverse("events:company_list")}],
     }

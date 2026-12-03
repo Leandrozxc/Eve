@@ -8,31 +8,41 @@ conversation history.
 import re
 from django.urls import reverse
 
-from apps.events.permissions import get_user_managed_company_ids
+from apps.events.permissions import get_user_highest_role, get_user_managed_company_ids
 from .knowledge import lookup_platform_knowledge
 from .models import AssistantConversation, AssistantMessage
 from .provider import synthesize_reply
 from .tools import (
     tool_get_analytics_summary,
     tool_get_attendance_summary,
+    tool_get_audit_summary,
     tool_get_event_assignments,
     tool_get_events,
     tool_get_operations_brief,
+    tool_get_organization_overview,
     tool_get_pending_tasks,
     tool_get_staff_availability,
 )
 
 
 def get_starter_prompts_for_user(user):
-    """Return role-appropriate quick-action prompts for the assistant UI."""
-    is_manager = bool(get_user_managed_company_ids(user))
-    if is_manager:
+    """Return role-specific quick-action prompts for Owner, Manager, or Staff."""
+    role = get_user_highest_role(user)
+    if role == "OWNER":
+        return [
+            "Show our organization & team role overview",
+            "Show recent audit trail activity",
+            "Summarize our analytics and workload",
+            "Which upcoming events are understaffed?",
+            "What needs my attention today?",
+        ]
+    if role == "MANAGER":
         return [
             "What needs my attention today?",
             "Which upcoming events are understaffed?",
             "Are there any scheduling conflicts?",
-            "Summarize our attendance and analytics.",
             "Which events have incomplete or overdue tasks?",
+            "Summarize our attendance and verifications",
         ]
     return [
         "What is my next event?",
@@ -73,6 +83,13 @@ def _route_to_tool(user, message):
                 "items": [],
                 "actions": topic.get("actions", []),
             }
+
+    # 1b. Owner-only governance: Audit trail & Organization/role overview
+    if any(k in q for k in ("audit", "governance", "who changed", "activity log", "role change")):
+        return tool_get_audit_summary(user)
+
+    if any(k in q for k in ("organization overview", "org overview", "team role", "who are our managers", "who are our owners", "role breakdown", "roster overview")):
+        return tool_get_organization_overview(user)
 
     # 2. Scheduling conflicts
     if any(k in q for k in ("conflict", "overlap", "double-book", "double book")):
@@ -127,20 +144,27 @@ def _route_to_tool(user, message):
             "actions": topic.get("actions", []),
         }
 
-    # 12. Honest, grounded capability response (never fabricate data)
-    is_manager = bool(get_user_managed_company_ids(user))
-    if is_manager:
+    # 12. Honest, grounded capability response differentiated by Owner / Manager / Staff
+    role = get_user_highest_role(user)
+    if role == "OWNER":
         help_text = (
-            "I couldn't match that to a specific operational query. I can help you check "
-            "**upcoming or understaffed events**, **scheduling conflicts**, **incomplete/overdue tasks**, "
-            "**attendance & verification summaries**, **staff availability**, **analytics & workload**, "
-            "or explain how any Eve feature works."
+            "As an **Owner**, you can ask me about **organization & team role overviews**, "
+            "**audit trail & governance activity**, **analytics & staff workload**, "
+            "**understaffed events**, **scheduling conflicts**, **attendance verifications**, "
+            "**incomplete/overdue tasks**, or how any Eve feature works."
+        )
+    elif role == "MANAGER":
+        help_text = (
+            "As a **Manager**, you can ask me about **today's operational priorities**, "
+            "**understaffed events**, **scheduling conflicts**, **incomplete/overdue tasks**, "
+            "**team attendance & verifications**, **staff availability**, **analytics & workload**, "
+            "or how Eve works. *(Audit trail & organization governance summaries are Owner-only.)*"
         )
     else:
         help_text = (
-            "I couldn't match that to a specific query. I can help you check **your next shift**, "
-            "**your weekly schedule**, **tasks assigned to you**, **your personal attendance & verification status**, "
-            "**your availability**, or explain how Eve works."
+            "As **Staff**, you can ask me about **your next shift**, **your weekly schedule**, "
+            "**tasks assigned to you**, **your personal attendance & verification status**, "
+            "**your availability**, or how Eve works."
         )
     return {
         "tool": "help",

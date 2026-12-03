@@ -3,6 +3,7 @@ from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_POST
 
+from apps.events.permissions import get_user_highest_role
 from .models import AssistantConversation
 from .orchestrator import (
     get_or_create_active_conversation,
@@ -29,8 +30,10 @@ def assistant_history_api(request):
         }
         for m in conversation.messages.all()[:40]
     ]
+    role = get_user_highest_role(request.user)
     return JsonResponse({
         "conversation_id": conversation.id,
+        "user_role": role.title() if role else "Member",
         "messages": msgs,
         "starter_prompts": get_starter_prompts_for_user(request.user),
     })
