@@ -1,91 +1,58 @@
 import csv
-from datetime import date, datetime
+from datetime import datetime
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Subquery
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 
-from .models import Company, CompanyMember, Event, EventAssignment, AttendanceRecord, MemberAvailability, EventTask, ShiftSwapRequest
+from .models import (
+    AttendanceCorrectionRequest,
+    AttendanceRecord,
+    Company,
+    CompanyMember,
+    Event,
+    EventAssignment,
+    EventTask,
+    MemberAvailability,
+    ShiftSwapRequest,
+)
+from .services import (
+    evaluate_member_availability as _evaluate_member_availability,
+    find_shift_conflicts as _find_shift_conflicts,
+    get_analytics_metrics,
+    get_attendance_summary,
+    get_event_task_progress,
+    parse_time_value as _parse_time_value,
+    recommend_staff_for_event,
+    sort_tasks,
+    times_overlap as _times_overlap,
+    validate_time_window as _validate_time_window,
+)
 
 
-def _parse_time_value(value):
-    """Parse a time string in HH:MM or HH:MM:SS format into a datetime.time object."""
-    if not value:
+def _parse_positive_int(raw_value, default=1):
+    try:
+        val = int(raw_value)
+        return val if val >= 1 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_iso_datetime(raw_value):
+    if not raw_value:
         return None
-    if hasattr(value, "hour") and hasattr(value, "minute"):
-        return value
-    raw = str(value).strip()
-    for fmt in ("%H:%M", "%H:%M:%S"):
+    raw = str(raw_value).strip()
+    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S"):
         try:
-            return datetime.strptime(raw, fmt).time()
+            dt = datetime.strptime(raw, fmt)
+            return timezone.make_aware(dt, timezone.get_current_timezone())
         except ValueError:
             continue
     return None
-
-
-def _validate_time_window(start_val, end_val):
-    """Validate that start and end times parse cleanly and end_time is after start_time."""
-    start_obj = _parse_time_value(start_val)
-    end_obj = _parse_time_value(end_val)
-    if start_obj is None or end_obj is None:
-        return None, None, "Please provide valid start and end times."
-    if end_obj <= start_obj:
-        return None, None, "End time must be after start time."
-    return start_obj, end_obj, None
-
-
-def _times_overlap(start_a, end_a, start_b, end_b):
-    """Return True when two [start, end) time intervals overlap."""
-    return start_a < end_b and end_a > start_b
-
-
-def _find_shift_conflicts(user, event_date, start_time, end_time, exclude_assignment_id=None):
-    """Return non-cancelled assignments for user on event_date that overlap [start_time, end_time)."""
-    qs = (
-        EventAssignment.objects.filter(
-            member__user=user,
-            event__event_date=event_date,
-        )
-        .exclude(status="CANCELLED")
-        .exclude(event__status="CANCELLED")
-        .select_related("event", "event__company")
-    )
-    if exclude_assignment_id is not None:
-        qs = qs.exclude(id=exclude_assignment_id)
-    return [a for a in qs if _times_overlap(a.start_time, a.end_time, start_time, end_time)]
-
-
-def _evaluate_member_availability(member, event_date, start_time, end_time):
-    """Return ('UNAVAILABLE'|'AVAILABLE'|'NEUTRAL', reason_label) for a member on a given window."""
-    prefs = list(member.availability_preferences.all())
-    weekday = event_date.weekday()
-
-    matching_unavail = []
-    matching_avail = []
-    for pref in prefs:
-        date_matches = (pref.specific_date == event_date) or (
-            pref.specific_date is None and pref.day_of_week == weekday
-        )
-        if not date_matches:
-            continue
-        if pref.start_time and pref.end_time:
-            if not _times_overlap(pref.start_time, pref.end_time, start_time, end_time):
-                continue
-        if pref.availability_type == "UNAVAILABLE":
-            matching_unavail.append(pref)
-        elif pref.availability_type == "AVAILABLE":
-            matching_avail.append(pref)
-
-    if matching_unavail:
-        reason = matching_unavail[0].reason or "Marked unavailable"
-        return "UNAVAILABLE", reason
-    if matching_avail:
-        return "AVAILABLE", "Preferred available"
-    return "NEUTRAL", ""
 
 
 # ==============================================================================
@@ -202,7 +169,23 @@ def company_members(request, company_id):
 
         return redirect("events:company_members", company_id=company.id)
 
+    assignment_filter = request.GET.get("filter", "all")
+
+    # 1. SQL JOIN Implementation:
+    # Retrieves company members and their associated auth_user records in a single query    
     members = company.members.select_related("user").order_by("role", "-joined_at")
+
+    # 2. SQL SUBQUERY Implementation:
+    # Inner query: finds member_ids with shift assignments for this company
+    assigned_member_ids = EventAssignment.objects.filter(
+        event__company=company
+    ).values("member_id")
+
+    # Outer query: filter or exclude members whose id is in the subquery
+    if assignment_filter == "assigned":
+        members = members.filter(id__in=Subquery(assigned_member_ids))
+    elif assignment_filter == "unassigned":
+        members = members.exclude(id__in=Subquery(assigned_member_ids))
 
     context = {
         "company": company,
@@ -210,6 +193,7 @@ def company_members(request, company_id):
         "current_membership": current_membership,
         "can_manage": can_manage,
         "role_choices": CompanyMember.ROLE_CHOICES,
+        "assignment_filter": assignment_filter,
     }
     return render(request, "events/company_members.html", context)
 
@@ -259,20 +243,25 @@ def event_list(request):
     if date_to:
         events_qs = events_qs.filter(event_date__lte=date_to)
 
-    # Compute progress stats for each event
+    # Compute progress stats for each event (using prefetched assignments — zero N+1)
     events_data = []
     calendar_events = []
     event_ids = []
     for ev in events_qs:
         event_ids.append(ev.id)
-        total_assignments = ev.assignments.count()
-        confirmed_count = ev.assignments.filter(status__in=["CONFIRMED", "COMPLETED"]).count()
-        completed_count = ev.assignments.filter(status="COMPLETED").count()
-        progress_pct = int((confirmed_count / total_assignments * 100)) if total_assignments > 0 else 0
+        ev_assignments = [a for a in ev.assignments.all() if a.status != "CANCELLED"]
+        total_assignments = len(ev_assignments)
+        confirmed_count = sum(1 for a in ev_assignments if a.status in ("CONFIRMED", "COMPLETED"))
+        completed_count = sum(1 for a in ev_assignments if a.status == "COMPLETED")
+        progress_pct = int(round(confirmed_count / total_assignments * 100)) if total_assignments > 0 else 0
+        required_staff = max(1, ev.required_staff)
+        is_understaffed = ev.status == "UPCOMING" and total_assignments < required_staff
 
         events_data.append({
             "event": ev,
             "total_assignments": total_assignments,
+            "required_staff": required_staff,
+            "is_understaffed": is_understaffed,
             "confirmed_count": confirmed_count,
             "completed_count": completed_count,
             "progress_pct": progress_pct,
@@ -338,6 +327,7 @@ def event_create(request):
         start_time = request.POST.get("start_time")
         end_time = request.POST.get("end_time")
         location = request.POST.get("location", "").strip()
+        required_staff = _parse_positive_int(request.POST.get("required_staff"), default=1)
         status = request.POST.get("status", "UPCOMING")
 
         if not title or not event_date or not start_time or not end_time or not location:
@@ -358,6 +348,7 @@ def event_create(request):
             start_time=start_obj,
             end_time=end_obj,
             location=location,
+            required_staff=required_staff,
             status=status,
         )
         messages.success(request, f'Event "{event.title}" created successfully! Now assign team members below.')
@@ -385,6 +376,7 @@ def event_edit(request, event_id):
         start_time = request.POST.get("start_time")
         end_time = request.POST.get("end_time")
         location = request.POST.get("location", "").strip()
+        required_staff = _parse_positive_int(request.POST.get("required_staff"), default=event.required_staff)
         status = request.POST.get("status", event.status)
 
         if not title or not event_date or not start_time or not end_time or not location:
@@ -402,6 +394,7 @@ def event_edit(request, event_id):
         event.start_time = start_obj
         event.end_time = end_obj
         event.location = location
+        event.required_staff = required_staff
         if status in dict(Event.STATUS_CHOICES):
             event.status = status
         event.save()
@@ -460,27 +453,15 @@ def event_detail(request, event_id):
     cancelled_count = assignments.filter(status="CANCELLED").count()
 
     active_assignments = confirmed_count + completed_count
+    non_cancelled_count = total_assignments - cancelled_count
+    open_positions = max(0, max(1, event.required_staff) - non_cancelled_count)
     progress_pct = int((active_assignments / total_assignments * 100)) if total_assignments > 0 else 0
 
-    # Company members not yet assigned to this event, annotated with conflict/availability status
-    assigned_member_ids = assignments.values_list("member_id", flat=True)
-    raw_available_members = (
-        event.company.members.exclude(id__in=assigned_member_ids)
-        .select_related("user")
-        .prefetch_related("availability_preferences")
+    # Ranked staff recommendations (availability, conflicts, and 30-day workload)
+    available_members = recommend_staff_for_event(event)
+    company_members_list = list(
+        event.company.members.select_related("user").order_by("user__username")
     )
-    available_members = []
-    for member in raw_available_members:
-        conflicts = _find_shift_conflicts(
-            member.user, event.event_date, event.start_time, event.end_time
-        )
-        avail_status, avail_note = _evaluate_member_availability(
-            member, event.event_date, event.start_time, event.end_time
-        )
-        member.conflict_label = f"CONFLICT: {conflicts[0].event.title}" if conflicts else ""
-        member.availability_status = avail_status
-        member.availability_note = avail_note
-        available_members.append(member)
 
     # Check if current logged in user has an assignment
     my_assignment = assignments.filter(member__user=request.user).first()
@@ -490,15 +471,23 @@ def event_detail(request, event_id):
         else None
     )
 
+    sorted_tasks = sort_tasks(
+        event.tasks.select_related("event", "assigned_to__user", "completed_by__user", "updated_by__user").all()
+    )
+    task_progress = get_event_task_progress(event, tasks=sorted_tasks)
+
     context = {
         "event": event,
         "assignments": assignments,
         "user_membership": user_membership,
         "can_manage": can_manage,
         "available_members": available_members,
+        "company_members_list": company_members_list,
         "my_assignment": my_assignment,
         "my_pending_swap": my_pending_swap,
         "total_assignments": total_assignments,
+        "non_cancelled_count": non_cancelled_count,
+        "open_positions": open_positions,
         "assigned_count": assigned_count,
         "confirmed_count": confirmed_count,
         "completed_count": completed_count,
@@ -506,7 +495,8 @@ def event_detail(request, event_id):
         "progress_pct": progress_pct,
         "status_choices": Event.STATUS_CHOICES,
         "assignment_status_choices": EventAssignment.STATUS_CHOICES,
-        "tasks": event.tasks.select_related("assigned_to__user", "completed_by__user").all(),
+        "tasks": sorted_tasks,
+        "task_progress": task_progress,
         "task_priority_choices": EventTask.PRIORITY_CHOICES,
     }
     return render(request, "events/event_detail.html", context)
@@ -662,6 +652,16 @@ def assignment_update(request, assignment_id):
                             f"Schedule conflict with \"{c.event.title}\" ({c.start_time.strftime('%H:%M')}–{c.end_time.strftime('%H:%M')}).",
                         )
                         return redirect("events:event_detail", event_id=assignment.event.id)
+                    override_unavail = request.POST.get("override_unavailable") == "1"
+                    avail_status, avail_note = _evaluate_member_availability(
+                        assignment.member, assignment.event.event_date, start_obj, end_obj
+                    )
+                    if avail_status == "UNAVAILABLE" and not override_unavail:
+                        messages.error(
+                            request,
+                            f"Availability conflict: {assignment.member.user.get_full_name() or assignment.member.user.username} is marked unavailable ({avail_note}).",
+                        )
+                        return redirect("events:event_detail", event_id=assignment.event.id)
                 assignment.start_time = start_obj
                 assignment.end_time = end_obj
 
@@ -719,20 +719,7 @@ def attendance_dashboard(request, company_id=None):
     else:
         target_company_ids = user_company_ids
 
-    records = (
-        AttendanceRecord.objects.filter(assignment__event__company_id__in=target_company_ids)
-        .select_related(
-            "assignment__member__user",
-            "assignment__event__company",
-            "assignment__event",
-            "verified_by__user",
-        )
-        .order_by("-clock_in_time")
-    )
-
-    total_clocked_in = records.filter(status="CLOCKED_IN").count()
-    total_clocked_out = records.filter(status="CLOCKED_OUT").count()
-    total_verified = records.filter(status="VERIFIED").count()
+    summary = get_attendance_summary(target_company_ids)
 
     # Find assignments assigned to the current user that have not yet clocked in
     my_pending_clockins = (
@@ -755,12 +742,9 @@ def attendance_dashboard(request, company_id=None):
     context = {
         "user_memberships": user_memberships,
         "selected_company": selected_company,
-        "records": records,
-        "total_clocked_in": total_clocked_in,
-        "total_clocked_out": total_clocked_out,
-        "total_verified": total_verified,
         "my_pending_clockins": my_pending_clockins,
         "is_manager": is_manager,
+        **summary,
     }
     return render(request, "events/attendance_dashboard.html", context)
 
@@ -865,6 +849,117 @@ def verify_attendance(request, record_id):
         record.verified_at = timezone.now()
         record.save(update_fields=["status", "verified_by", "verified_at"])
         messages.success(request, f"Attendance record for {record.assignment.member.user.username} verified!")
+
+    return redirect("events:attendance_dashboard")
+
+
+@login_required
+def attendance_correction_create(request, record_id):
+    """Submit a transparent attendance correction request (never silently mutating logs)."""
+    record = get_object_or_404(
+        AttendanceRecord.objects.select_related("assignment__event__company", "assignment__member__user"),
+        id=record_id,
+    )
+    user_membership = CompanyMember.objects.filter(
+        company=record.assignment.event.company,
+        user=request.user,
+    ).first()
+
+    is_manager = user_membership and user_membership.role in ("OWNER", "MANAGER")
+    is_assignee = record.assignment.member.user == request.user
+    if not user_membership or not (is_manager or is_assignee):
+        messages.error(request, "You are not authorized to request a correction for this record.")
+        return redirect("events:attendance_dashboard")
+
+    if request.method == "POST":
+        reason = request.POST.get("reason", "").strip()
+        req_in = _parse_iso_datetime(request.POST.get("requested_clock_in"))
+        req_out = _parse_iso_datetime(request.POST.get("requested_clock_out"))
+
+        if not reason:
+            messages.error(request, "Please provide a reason for the attendance correction.")
+            return redirect("events:attendance_dashboard")
+
+        if req_in is None and req_out is None:
+            messages.error(request, "Please provide a corrected clock-in or clock-out timestamp.")
+            return redirect("events:attendance_dashboard")
+
+        effective_in = req_in or record.clock_in_time
+        effective_out = req_out or record.clock_out_time
+        if effective_out and effective_in and effective_out <= effective_in:
+            messages.error(request, "Corrected clock-out time must be after clock-in time.")
+            return redirect("events:attendance_dashboard")
+
+        if AttendanceCorrectionRequest.objects.filter(attendance_record=record, status="PENDING").exists():
+            messages.warning(request, "A pending correction request already exists for this attendance record.")
+            return redirect("events:attendance_dashboard")
+
+        AttendanceCorrectionRequest.objects.create(
+            attendance_record=record,
+            requested_by=user_membership,
+            requested_clock_in=req_in,
+            requested_clock_out=req_out,
+            reason=reason,
+        )
+        messages.success(request, "Attendance correction request submitted for manager review.")
+
+    return redirect("events:attendance_dashboard")
+
+
+@login_required
+def attendance_correction_review(request, correction_id):
+    """Manager approval or decline of an attendance correction request."""
+    correction = get_object_or_404(
+        AttendanceCorrectionRequest.objects.select_related(
+            "attendance_record__assignment__event__company",
+            "attendance_record__assignment__member__user",
+        ),
+        id=correction_id,
+    )
+    user_membership = CompanyMember.objects.filter(
+        company=correction.attendance_record.assignment.event.company,
+        user=request.user,
+        role__in=["OWNER", "MANAGER"],
+    ).first()
+
+    if not user_membership:
+        messages.error(request, "Only Owners and Managers can review attendance correction requests.")
+        return redirect("events:attendance_dashboard")
+
+    if request.method == "POST":
+        if correction.status != "PENDING":
+            messages.info(request, "This correction request has already been reviewed.")
+            return redirect("events:attendance_dashboard")
+
+        action = request.POST.get("action")
+        review_notes = request.POST.get("review_notes", "").strip()
+
+        if action == "approve":
+            record = correction.attendance_record
+            with transaction.atomic():
+                if correction.requested_clock_in:
+                    record.clock_in_time = correction.requested_clock_in
+                if correction.requested_clock_out:
+                    record.clock_out_time = correction.requested_clock_out
+                    if record.status == "CLOCKED_IN":
+                        record.status = "CLOCKED_OUT"
+                        record.assignment.status = "COMPLETED"
+                        record.assignment.save(update_fields=["status"])
+                record.save()
+
+                correction.status = "APPROVED"
+                correction.reviewed_by = user_membership
+                correction.reviewed_at = timezone.now()
+                correction.review_notes = review_notes
+                correction.save()
+            messages.success(request, "Attendance correction approved and timestamps updated.")
+        elif action == "decline":
+            correction.status = "DECLINED"
+            correction.reviewed_by = user_membership
+            correction.reviewed_at = timezone.now()
+            correction.review_notes = review_notes
+            correction.save()
+            messages.info(request, "Attendance correction request declined.")
 
     return redirect("events:attendance_dashboard")
 
@@ -1000,11 +1095,15 @@ def task_create(request, event_id):
         title = request.POST.get("title", "").strip()
         priority = request.POST.get("priority", "MEDIUM")
         assigned_to_id = request.POST.get("assigned_to")
+        due_date = request.POST.get("due_date") or None
         due_time = request.POST.get("due_time") or None
 
         if not title:
             messages.error(request, "Task title is required.")
             return redirect("events:event_detail", event_id=event.id)
+
+        if priority not in dict(EventTask.PRIORITY_CHOICES):
+            priority = "MEDIUM"
 
         assigned_to = None
         if assigned_to_id:
@@ -1015,11 +1114,55 @@ def task_create(request, event_id):
             title=title,
             priority=priority,
             assigned_to=assigned_to,
+            due_date=due_date,
             due_time=due_time,
+            updated_by=user_membership,
         )
         messages.success(request, f'Task "{title}" added to checklist.')
 
     return redirect("events:event_detail", event_id=event.id)
+
+
+@login_required
+def task_update(request, task_id):
+    """Update an operational task's ownership, priority, or deadline."""
+    task = get_object_or_404(
+        EventTask.objects.select_related("event__company"), id=task_id
+    )
+    user_membership = CompanyMember.objects.filter(
+        company=task.event.company, user=request.user
+    ).first()
+
+    if not user_membership or user_membership.role not in ("OWNER", "MANAGER"):
+        messages.error(request, "Only Owners and Managers can edit checklist tasks.")
+        return redirect("events:event_detail", event_id=task.event.id)
+
+    if request.method == "POST":
+        title = request.POST.get("title", "").strip()
+        priority = request.POST.get("priority", task.priority)
+        assigned_to_id = request.POST.get("assigned_to")
+        due_date = request.POST.get("due_date")
+        due_time = request.POST.get("due_time")
+
+        if title:
+            task.title = title
+        if priority in dict(EventTask.PRIORITY_CHOICES):
+            task.priority = priority
+        if assigned_to_id is not None:
+            task.assigned_to = (
+                CompanyMember.objects.filter(id=assigned_to_id, company=task.event.company).first()
+                if assigned_to_id
+                else None
+            )
+        if due_date is not None:
+            task.due_date = due_date or None
+        if due_time is not None:
+            task.due_time = due_time or None
+        task.updated_by = user_membership
+        task.save()
+        messages.success(request, f'Task "{task.title}" updated.')
+
+    return redirect("events:event_detail", event_id=task.event.id)
 
 
 @login_required
@@ -1044,6 +1187,7 @@ def task_toggle(request, task_id):
         else:
             task.completed_at = None
             task.completed_by = None
+        task.updated_by = user_membership
         task.save()
         status_label = "completed" if task.is_completed else "marked pending"
         messages.success(request, f'Task "{task.title}" {status_label}.')
@@ -1091,46 +1235,12 @@ def analytics_report(request, company_id=None):
     else:
         target_company_ids = user_company_ids
 
-    events = Event.objects.filter(company_id__in=target_company_ids)
-    total_events = events.count()
-    upcoming_events = events.filter(status="UPCOMING").count()
-    completed_events = events.filter(status="COMPLETED").count()
-    draft_events = events.filter(status="DRAFT").count()
-
-    assignments = EventAssignment.objects.filter(event__company_id__in=target_company_ids)
-    total_assignments = assignments.count()
-    confirmed_assignments = assignments.filter(status__in=["CONFIRMED", "COMPLETED"]).count()
-    completed_assignments = assignments.filter(status="COMPLETED").count()
-    confirmation_rate = int(confirmed_assignments / total_assignments * 100) if total_assignments > 0 else 0
-
-    attendance_records = AttendanceRecord.objects.filter(assignment__event__company_id__in=target_company_ids)
-    total_logs = attendance_records.count()
-    verified_logs = attendance_records.filter(status="VERIFIED").count()
-    verification_rate = int(verified_logs / total_logs * 100) if total_logs > 0 else 0
-
-    tasks = EventTask.objects.filter(event__company_id__in=target_company_ids)
-    total_tasks = tasks.count()
-    completed_tasks = tasks.filter(is_completed=True).count()
-    task_rate = int(completed_tasks / total_tasks * 100) if total_tasks > 0 else 0
+    metrics = get_analytics_metrics(target_company_ids)
 
     context = {
         "user_memberships": user_memberships,
         "selected_company": selected_company,
-        "total_events": total_events,
-        "upcoming_events": upcoming_events,
-        "completed_events": completed_events,
-        "draft_events": draft_events,
-        "total_assignments": total_assignments,
-        "confirmed_assignments": confirmed_assignments,
-        "completed_assignments": completed_assignments,
-        "confirmation_rate": confirmation_rate,
-        "total_logs": total_logs,
-        "verified_logs": verified_logs,
-        "verification_rate": verification_rate,
-        "total_tasks": total_tasks,
-        "completed_tasks": completed_tasks,
-        "task_rate": task_rate,
-        "events": events.order_by("-event_date")[:10],
+        **metrics,
     }
     return render(request, "events/analytics_report.html", context)
 
@@ -1309,6 +1419,19 @@ def swap_request_respond(request, request_id):
         if EventAssignment.objects.filter(event=swap_req.assignment.event, member=replacement).exclude(id=swap_req.assignment_id).exists():
             messages.error(request, "Replacement member is already assigned to this event.")
             return redirect("events:swap_board")
+        conflicts = _find_shift_conflicts(
+            replacement.user,
+            swap_req.assignment.event.event_date,
+            swap_req.assignment.start_time,
+            swap_req.assignment.end_time,
+            exclude_assignment_id=swap_req.assignment_id,
+        )
+        if conflicts:
+            messages.error(
+                request,
+                f'Cannot approve swap: replacement has an overlapping shift with "{conflicts[0].event.title}".',
+            )
+            return redirect("events:swap_board")
         with transaction.atomic():
             swap_req.assignment.member = replacement
             swap_req.assignment.status = "CONFIRMED"
@@ -1419,10 +1542,12 @@ def export_analytics_csv(request):
         "Total Tasks",
     ])
     for ev in events:
-        total_shifts = ev.assignments.count()
-        ready_shifts = ev.assignments.filter(status__in=["CONFIRMED", "COMPLETED"]).count()
-        total_tasks = ev.tasks.count()
-        done_tasks = ev.tasks.filter(is_completed=True).count()
+        ev_assignments = [a for a in ev.assignments.all() if a.status != "CANCELLED"]
+        total_shifts = len(ev_assignments)
+        ready_shifts = sum(1 for a in ev_assignments if a.status in ("CONFIRMED", "COMPLETED"))
+        ev_tasks = list(ev.tasks.all())
+        total_tasks = len(ev_tasks)
+        done_tasks = sum(1 for t in ev_tasks if t.is_completed)
         writer.writerow([
             ev.company.name,
             ev.title,

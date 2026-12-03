@@ -3,22 +3,16 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import render
 
 from apps.events.models import (
-    AttendanceRecord,
-    Company,
     CompanyMember,
     Event,
     EventAssignment,
-    EventTask,
-    ShiftSwapRequest,
 )
+from apps.events.services import get_command_center_summary
 
 
 @login_required
 def home_view(request):
-    """Home view protected by login requirement.
-
-    Provides high-level dashboard metrics, upcoming shifts, attention queue, and company roles.
-    """
+    """Operational Command Center dashboard backed by real workspace records."""
     user_memberships = (
         CompanyMember.objects.filter(user=request.user)
         .select_related("company")
@@ -52,36 +46,23 @@ def home_view(request):
     upcoming_events_list = upcoming_events_qs[:5]
 
     # Staffing progress across all events
-    total_assignments_count = EventAssignment.objects.filter(event__company_id__in=company_ids).count()
-    confirmed_assignments_count = EventAssignment.objects.filter(
-        event__company_id__in=company_ids,
+    active_assignments_qs = EventAssignment.objects.filter(
+        event__company_id__in=company_ids
+    ).exclude(status="CANCELLED")
+    total_assignments_count = active_assignments_qs.count()
+    confirmed_assignments_count = active_assignments_qs.filter(
         status__in=["CONFIRMED", "COMPLETED"],
     ).count()
 
     confirmation_rate = (
-        int(confirmed_assignments_count / total_assignments_count * 100)
+        int(round(confirmed_assignments_count / total_assignments_count * 100))
         if total_assignments_count > 0
         else 0
     )
 
-    # Needs-attention operational counts (strictly backed by real records)
-    pending_confirmations_count = EventAssignment.objects.filter(
-        member__user=request.user,
-        status="ASSIGNED",
-        event__event_date__gte=date.today(),
-    ).count()
-    pending_swaps_count = ShiftSwapRequest.objects.filter(
-        assignment__event__company_id__in=managed_company_ids if managed_company_ids else company_ids,
-        status="PENDING",
-    ).count()
-    unverified_attendance_count = AttendanceRecord.objects.filter(
-        assignment__event__company_id__in=managed_company_ids,
-        status="CLOCKED_OUT",
-    ).count() if managed_company_ids else 0
-    incomplete_tasks_count = EventTask.objects.filter(
-        event__company_id__in=company_ids,
-        is_completed=False,
-    ).count()
+    command_center = get_command_center_summary(
+        request.user, company_ids, managed_company_ids
+    )
 
     context = {
         "today": date.today(),
@@ -92,10 +73,7 @@ def home_view(request):
         "total_events_count": total_events_count,
         "total_assignments_count": total_assignments_count,
         "confirmation_rate": confirmation_rate,
-        "pending_confirmations_count": pending_confirmations_count,
-        "pending_swaps_count": pending_swaps_count,
-        "unverified_attendance_count": unverified_attendance_count,
-        "incomplete_tasks_count": incomplete_tasks_count,
         "can_manage_any": bool(managed_company_ids),
+        **command_center,
     }
     return render(request, "home/home.html", context)

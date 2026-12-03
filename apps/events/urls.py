@@ -27,6 +27,8 @@ urlpatterns = [
     path("assignments/<int:assignment_id>/clock-in/", views.clock_in, name="clock_in"),
     path("assignments/<int:assignment_id>/clock-out/", views.clock_out, name="clock_out"),
     path("attendance/<int:record_id>/verify/", views.verify_attendance, name="verify_attendance"),
+    path("attendance/<int:record_id>/correction/", views.attendance_correction_create, name="attendance_correction_create"),
+    path("attendance/corrections/<int:correction_id>/review/", views.attendance_correction_review, name="attendance_correction_review"),
 
     # Availability & Schedule Preference routes
     path("availability/", views.availability_list, name="availability_list"),
@@ -36,6 +38,7 @@ urlpatterns = [
 
     # Operational Task Checklists & Analytics Reporting
     path("<int:event_id>/tasks/create/", views.task_create, name="task_create"),
+    path("tasks/<int:task_id>/update/", views.task_update, name="task_update"),
     path("tasks/<int:task_id>/toggle/", views.task_toggle, name="task_toggle"),
     path("tasks/<int:task_id>/delete/", views.task_delete, name="task_delete"),
     path("analytics/", views.analytics_report, name="analytics_report"),
