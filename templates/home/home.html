@@ -37,10 +37,10 @@
 
 <!-- 2. Operational Metrics Strip -->
 <div class="eve-metric-grid">
-    {% include 'components/metric_card.html' with label="Upcoming Events" value=upcoming_events_count meta="Scheduled across your workspaces" icon="bi-calendar-event" %}
-    {% include 'components/metric_card.html' with label="Total Assignments" value=total_assignments_count meta="Active shift slots staffed" icon="bi-people" %}
-    {% include 'components/metric_card.html' with label="Confirmation Rate" value=confirmation_rate|stringformat:"s"|add:"%" meta="Confirmed or completed shifts" icon="bi-check2-circle" %}
-    {% include 'components/metric_card.html' with label="Pending Swaps" value=pending_swaps_count meta="Open cover & swap requests" icon="bi-arrow-left-right" %}
+    {% include 'components/metric_card.html' with label="Upcoming Events" value=upcoming_events_count meta=understaffed_events_count|stringformat:"s"|add:" understaffed · "|add:open_positions_count|stringformat:"s"|add:" open slots" icon="bi-calendar-event" %}
+    {% include 'components/metric_card.html' with label="Confirmation Rate" value=confirmation_rate|stringformat:"s"|add:"%" meta=total_assignments_count|stringformat:"s"|add:" active shift slots staffed" icon="bi-check2-circle" %}
+    {% include 'components/metric_card.html' with label="Overdue Tasks" value=overdue_tasks_count meta=incomplete_tasks_count|stringformat:"s"|add:" open checklist items total" icon="bi-exclamation-triangle" %}
+    {% include 'components/metric_card.html' with label="Pending Swaps" value=pending_swaps_count meta=scheduling_conflicts_count|stringformat:"s"|add:" scheduling conflicts detected" icon="bi-arrow-left-right" %}
 </div>
 
 <!-- 3. Primary Two-Column Operational Stage -->
@@ -134,6 +134,89 @@
             </div>
         </section>
 
+        <!-- Operational Alerts Panel (Understaffed Events, Overdue Tasks, Conflicts) -->
+        {% if understaffed_events or overdue_tasks or scheduling_conflicts or missing_clockouts %}
+        <section class="eve-panel" aria-label="Operational Alerts">
+            <div class="eve-panel-header">
+                <div>
+                    <h2 class="eve-panel-title">Events &amp; Operations Requiring Attention</h2>
+                    <p class="eve-panel-subtitle">Live staffing gaps, overdue preparation tasks, and attendance/scheduling alerts</p>
+                </div>
+            </div>
+            <div class="eve-panel-body d-flex flex-column gap-3">
+                {% if understaffed_events %}
+                <div>
+                    <div class="small fw-semibold mb-2" style="color: var(--eve-text-muted); text-transform: uppercase; letter-spacing: 0.04em;">Understaffed Upcoming Events</div>
+                    <div class="d-flex flex-column gap-2">
+                        {% for item in understaffed_events %}
+                        <a href="{% url 'events:event_detail' event_id=item.event.id %}" class="d-flex align-items-center justify-content-between p-2 rounded-2 text-decoration-none" style="border: 1px solid var(--eve-border); background: var(--eve-surface-subtle); color: var(--eve-text);">
+                            <div>
+                                <div class="fw-semibold" style="font-size: 13.5px;">{{ item.event.title }}</div>
+                                <div style="font-size: 12px; color: var(--eve-text-muted);">{{ item.event.company.name }} &middot; {{ item.event.event_date|date:"M d, Y" }}</div>
+                            </div>
+                            <span class="eve-badge eve-badge-warning eve-mono">{{ item.filled }}/{{ item.required }} filled ({{ item.open_slots }} open)</span>
+                        </a>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+
+                {% if overdue_tasks %}
+                <div>
+                    <div class="small fw-semibold mb-2" style="color: var(--eve-text-muted); text-transform: uppercase; letter-spacing: 0.04em;">Overdue Preparation Tasks</div>
+                    <div class="d-flex flex-column gap-2">
+                        {% for t in overdue_tasks %}
+                        <a href="{% url 'events:event_detail' event_id=t.event.id %}" class="d-flex align-items-center justify-content-between p-2 rounded-2 text-decoration-none" style="border: 1px solid var(--eve-border); background: var(--eve-surface-subtle); color: var(--eve-text);">
+                            <div>
+                                <div class="fw-semibold" style="font-size: 13.5px;">{{ t.title }}</div>
+                                <div style="font-size: 12px; color: var(--eve-text-muted);">
+                                    {{ t.event.title }} &middot; {% if t.assigned_to %}Owner: {{ t.assigned_to.user.get_full_name|default:t.assigned_to.user.username }}{% else %}Unassigned{% endif %}
+                                </div>
+                            </div>
+                            <span class="eve-badge eve-badge-danger eve-mono">Overdue</span>
+                        </a>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+
+                {% if scheduling_conflicts %}
+                <div>
+                    <div class="small fw-semibold mb-2" style="color: var(--eve-text-muted); text-transform: uppercase; letter-spacing: 0.04em;">Scheduling &amp; Availability Conflicts</div>
+                    <div class="d-flex flex-column gap-2">
+                        {% for c in scheduling_conflicts %}
+                        <a href="{% url 'events:event_detail' event_id=c.event.id %}" class="d-flex align-items-center justify-content-between p-2 rounded-2 text-decoration-none" style="border: 1px solid var(--eve-border); background: var(--eve-surface-subtle); color: var(--eve-text);">
+                            <div>
+                                <div class="fw-semibold" style="font-size: 13.5px;">{{ c.member.user.get_full_name|default:c.member.user.username }} &middot; {{ c.event.title }}</div>
+                                <div style="font-size: 12px; color: var(--eve-text-muted);">{{ c.detail }}</div>
+                            </div>
+                            <span class="eve-badge eve-badge-danger">{{ c.type|title }}</span>
+                        </a>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+
+                {% if missing_clockouts %}
+                <div>
+                    <div class="small fw-semibold mb-2" style="color: var(--eve-text-muted); text-transform: uppercase; letter-spacing: 0.04em;">Missing Clock-Outs</div>
+                    <div class="d-flex flex-column gap-2">
+                        {% for rec in missing_clockouts %}
+                        <a href="{% url 'events:attendance_dashboard' %}" class="d-flex align-items-center justify-content-between p-2 rounded-2 text-decoration-none" style="border: 1px solid var(--eve-border); background: var(--eve-surface-subtle); color: var(--eve-text);">
+                            <div>
+                                <div class="fw-semibold" style="font-size: 13.5px;">{{ rec.assignment.member.user.get_full_name|default:rec.assignment.member.user.username }}</div>
+                                <div style="font-size: 12px; color: var(--eve-text-muted);">{{ rec.assignment.event.title }} &middot; Clocked in {{ rec.clock_in_time|date:"M d, g:i A" }}</div>
+                            </div>
+                            <span class="eve-badge eve-badge-warning">Missing Clock-Out</span>
+                        </a>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </section>
+        {% endif %}
+
         <!-- Upcoming Schedule Table -->
         <section class="eve-panel overflow-hidden" aria-label="Upcoming Schedule">
             <div class="eve-panel-header">
@@ -221,6 +304,15 @@
                     </div>
                     <span class="eve-mono fw-bold" style="font-size: 13px;">{{ unverified_attendance_count }}</span>
                 </a>
+                {% if pending_corrections_count %}
+                <a href="{% url 'events:attendance_dashboard' %}" class="d-flex align-items-center justify-content-between p-2 rounded-2 text-decoration-none" style="background: var(--eve-surface-subtle); color: var(--eve-text);">
+                    <div class="d-flex align-items-center gap-2">
+                        <i class="bi bi-pencil-square" style="color: var(--eve-warning-text);" aria-hidden="true"></i>
+                        <span style="font-size: 13px; font-weight: 500;">Pending attendance corrections</span>
+                    </div>
+                    <span class="eve-mono fw-bold" style="font-size: 13px;">{{ pending_corrections_count }}</span>
+                </a>
+                {% endif %}
                 {% endif %}
 
                 <a href="{% url 'events:event_list' %}" class="d-flex align-items-center justify-content-between p-2 rounded-2 text-decoration-none" style="background: var(--eve-surface-subtle); color: var(--eve-text);">

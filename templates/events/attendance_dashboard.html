@@ -24,10 +24,10 @@
 
 <!-- 2. Summary Metrics Strip -->
 <div class="eve-metric-grid">
-    {% include 'components/metric_card.html' with label="Currently Clocked In" value=total_clocked_in meta="Active crew on duty" icon="bi-stopwatch" %}
-    {% include 'components/metric_card.html' with label="Clocked Out" value=total_clocked_out meta="Completed shifts awaiting or done" icon="bi-box-arrow-right" %}
-    {% include 'components/metric_card.html' with label="Verified Records" value=total_verified meta="Manager audit approved" icon="bi-patch-check" %}
-    {% include 'components/metric_card.html' with label="Total Logs" value=records|length meta="Records in current view" icon="bi-journal-check" %}
+    {% include 'components/metric_card.html' with label="Currently Clocked In" value=total_clocked_in meta=missing_clock_out_count|stringformat:"s"|add:" missing clock-out alerts" icon="bi-stopwatch" %}
+    {% include 'components/metric_card.html' with label="On-Time Arrival Rate" value=on_time_rate|stringformat:"s"|add:"%" meta=late_count|stringformat:"s"|add:" late arrivals flagged" icon="bi-clock-history" %}
+    {% include 'components/metric_card.html' with label="Verified Records" value=total_verified meta=total_clocked_out|stringformat:"s"|add:" awaiting manager review" icon="bi-patch-check" %}
+    {% include 'components/metric_card.html' with label="Total Hours Worked" value=total_worked_hours|stringformat:"s"|add:"h" meta=pending_corrections_count|stringformat:"s"|add:" pending correction requests" icon="bi-hourglass-split" %}
 </div>
 
 <!-- 3. Workspace & Table Filter Bar -->
@@ -92,6 +92,46 @@
 </section>
 {% endif %}
 
+<!-- 4b. Pending Attendance Correction Requests (Managers) -->
+{% if is_manager and pending_corrections %}
+<section class="eve-panel mb-4" aria-label="Pending Attendance Correction Requests">
+    <div class="eve-panel-header">
+        <div>
+            <h2 class="eve-panel-title">Pending Attendance Correction Requests</h2>
+            <p class="eve-panel-subtitle">Review and approve or decline requested timestamp adjustments</p>
+        </div>
+        <span class="eve-badge eve-badge-warning eve-mono">{{ pending_corrections|length }} pending</span>
+    </div>
+    <div class="eve-panel-body d-flex flex-column gap-3">
+        {% for cr in pending_corrections %}
+        <div class="p-3 rounded-3 d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3" style="border: 1px solid var(--eve-border); background-color: var(--eve-surface-subtle);">
+            <div>
+                <div class="fw-semibold">{{ cr.attendance_record.assignment.member.user.get_full_name|default:cr.attendance_record.assignment.member.user.username }} &middot; {{ cr.attendance_record.assignment.event.title }}</div>
+                <div class="eve-mono mt-1" style="font-size: 12px; color: var(--eve-text-secondary);">
+                    {% if cr.requested_clock_in %}Requested In: <strong>{{ cr.requested_clock_in|date:"M d, Y g:i A" }}</strong>{% endif %}
+                    {% if cr.requested_clock_in and cr.requested_clock_out %} &middot; {% endif %}
+                    {% if cr.requested_clock_out %}Requested Out: <strong>{{ cr.requested_clock_out|date:"M d, Y g:i A" }}</strong>{% endif %}
+                </div>
+                <div style="font-size: 12.5px; color: var(--eve-text-muted); margin-top: 2px;">Reason: "{{ cr.reason }}"</div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <form method="post" action="{% url 'events:attendance_correction_review' correction_id=cr.id %}" class="m-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="approve">
+                    <button type="submit" class="eve-btn eve-btn-primary eve-btn-sm">Approve</button>
+                </form>
+                <form method="post" action="{% url 'events:attendance_correction_review' correction_id=cr.id %}" class="m-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="decline">
+                    <button type="submit" class="eve-btn eve-btn-secondary eve-btn-sm">Decline</button>
+                </form>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
 <!-- 5. Master Attendance Log Table -->
 <section class="eve-panel overflow-hidden" aria-label="Live Attendance Records">
     <div class="eve-panel-header">
@@ -130,6 +170,9 @@
                     <td class="eve-mono" style="font-size: 12.5px;">
                         <div class="fw-semibold">{{ record.clock_in_time|date:"M d, Y" }}</div>
                         <div style="color: var(--eve-success-text);">{{ record.clock_in_time|time:"g:i:s A" }}</div>
+                        {% if record.is_late %}
+                        <span class="eve-badge eve-badge-warning mt-1">Late +{{ record.late_minutes }}m</span>
+                        {% endif %}
                         {% if record.clock_in_notes %}
                         <div class="fst-italic" style="font-family: var(--eve-font-sans); font-size: 11.5px; color: var(--eve-text-muted);">"{{ record.clock_in_notes }}"</div>
                         {% endif %}
@@ -141,6 +184,8 @@
                             {% if record.clock_out_notes %}
                             <div class="fst-italic" style="font-family: var(--eve-font-sans); font-size: 11.5px; color: var(--eve-text-muted);">"{{ record.clock_out_notes }}"</div>
                             {% endif %}
+                        {% elif record.is_missing_clock_out %}
+                            <span class="eve-badge eve-badge-danger">Missing Clock-Out</span>
                         {% else %}
                             {% include 'components/status_badge.html' with status="CLOCKED_IN" label="On Duty" %}
                         {% endif %}
@@ -175,7 +220,30 @@
                                 </button>
                             </form>
                             {% endif %}
+
+                            {% if record.assignment.member.user == request.user or is_manager %}
+                                {% if record.has_pending_correction %}
+                                <span class="eve-badge eve-badge-warning">Correction Pending</span>
+                                {% else %}
+                                <button type="button" class="eve-btn eve-btn-secondary eve-btn-sm" data-bs-toggle="collapse" data-bs-target="#corrForm{{ record.id }}" aria-expanded="false" aria-controls="corrForm{{ record.id }}">
+                                    Correct
+                                </button>
+                                {% endif %}
+                            {% endif %}
                         </div>
+                        {% if record.assignment.member.user == request.user or is_manager %}
+                        {% if not record.has_pending_correction %}
+                        <div class="collapse mt-2 text-start" id="corrForm{{ record.id }}">
+                            <form method="post" action="{% url 'events:attendance_correction_create' record_id=record.id %}" class="p-2 rounded-2 d-flex flex-column gap-2" style="background: var(--eve-surface-subtle); border: 1px solid var(--eve-border); min-width: 240px;">
+                                {% csrf_token %}
+                                <input type="datetime-local" name="requested_clock_in" class="form-control form-control-sm eve-mono" aria-label="Corrected clock-in">
+                                <input type="datetime-local" name="requested_clock_out" class="form-control form-control-sm eve-mono" aria-label="Corrected clock-out">
+                                <input type="text" name="reason" class="form-control form-control-sm" placeholder="Reason for correction..." required>
+                                <button type="submit" class="eve-btn eve-btn-primary eve-btn-sm">Submit Correction</button>
+                            </form>
+                        </div>
+                        {% endif %}
+                        {% endif %}
                     </td>
                 </tr>
                 {% endfor %}

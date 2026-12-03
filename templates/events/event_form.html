@@ -95,11 +95,15 @@
             </div>
             <div class="eve-panel-body">
                 <div class="row g-3">
-                    <div class="col-md-8">
+                    <div class="col-md-6">
                         <label for="location" class="form-label fw-semibold" style="font-size: 13px;">Primary Venue / Location <span class="text-danger">*</span></label>
                         <input type="text" class="form-control" id="location" name="location" value="{{ event.location|default:'' }}" placeholder="e.g. Grand Ballroom B, Main Campus" required>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
+                        <label for="required_staff" class="form-label fw-semibold" style="font-size: 13px;">Required Staff</label>
+                        <input type="number" min="1" max="500" class="form-control eve-mono" id="required_staff" name="required_staff" value="{{ event.required_staff|default:1 }}" required>
+                    </div>
+                    <div class="col-md-3">
                         <label for="status" class="form-label fw-semibold" style="font-size: 13px;">Status</label>
                         <select class="form-select" id="status" name="status">
                             <option value="UPCOMING" {% if event.status == 'UPCOMING' or not event %}selected{% endif %}>Upcoming</option>

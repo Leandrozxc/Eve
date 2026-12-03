@@ -49,10 +49,10 @@
 
 <!-- 3. Primary KPI Strip -->
 <div class="eve-metric-grid">
-    {% include 'components/metric_card.html' with label="Staffing Confirmation" value=confirmation_rate|stringformat:"s"|add:"%" meta=confirmed_assignments|stringformat:"s"|add:" of "|add:total_assignments|stringformat:"s"|add:" shifts confirmed" icon="bi-people" %}
-    {% include 'components/metric_card.html' with label="Attendance Verification" value=verification_rate|stringformat:"s"|add:"%" meta=verified_logs|stringformat:"s"|add:" of "|add:total_logs|stringformat:"s"|add:" logs verified" icon="bi-patch-check" %}
-    {% include 'components/metric_card.html' with label="Task Completion" value=task_rate|stringformat:"s"|add:"%" meta=completed_tasks|stringformat:"s"|add:" of "|add:total_tasks|stringformat:"s"|add:" tasks done" icon="bi-check2-square" %}
-    {% include 'components/metric_card.html' with label="Upcoming Events" value=upcoming_events meta=completed_events|stringformat:"s"|add:" completed · "|add:draft_events|stringformat:"s"|add:" draft" icon="bi-calendar-event" %}
+    {% include 'components/metric_card.html' with label="Event Completion Rate" value=event_completion_rate|stringformat:"s"|add:"%" meta=completed_events|stringformat:"s"|add:" completed · "|add:upcoming_events|stringformat:"s"|add:" upcoming" icon="bi-calendar-check" %}
+    {% include 'components/metric_card.html' with label="Staffing Efficiency" value=staffing_efficiency_rate|stringformat:"s"|add:"%" meta=total_filled_slots|stringformat:"s"|add:" / "|add:total_required_slots|stringformat:"s"|add:" required slots filled" icon="bi-people" %}
+    {% include 'components/metric_card.html' with label="On-Time Reliability" value=on_time_rate|stringformat:"s"|add:"%" meta=verified_logs|stringformat:"s"|add:"/"|add:total_logs|stringformat:"s"|add:" verified · "|add:total_worked_hours|stringformat:"s"|add:"h logged" icon="bi-patch-check" %}
+    {% include 'components/metric_card.html' with label="Task Completion" value=task_rate|stringformat:"s"|add:"%" meta=completed_tasks|stringformat:"s"|add:"/"|add:total_tasks|stringformat:"s"|add:" done · "|add:overdue_tasks|stringformat:"s"|add:" overdue" icon="bi-check2-square" %}
 </div>
 
 <!-- 4. Detailed Breakdown Row -->
@@ -134,6 +134,55 @@
     </div>
 </div>
 
+<!-- 4b. Staff Workload Distribution -->
+{% if staff_workload %}
+<section class="eve-panel overflow-hidden mb-4" aria-label="Staff Workload Distribution">
+    <div class="eve-panel-header">
+        <div>
+            <h2 class="eve-panel-title">Staff Workload Distribution</h2>
+            <p class="eve-panel-subtitle">Non-cancelled shift assignments, verified logs, and actual hours worked per team member</p>
+        </div>
+        <span class="eve-badge eve-badge-neutral eve-mono">{{ staff_workload|length }} member{{ staff_workload|length|pluralize }}</span>
+    </div>
+    <div class="table-responsive">
+        <table class="eve-data-table">
+            <thead>
+                <tr>
+                    <th>Team Member</th>
+                    <th>Workspace</th>
+                    <th>Assigned Shifts</th>
+                    <th>Completed</th>
+                    <th>Hours Logged</th>
+                    <th>Workload Share</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in staff_workload %}
+                <tr>
+                    <td>
+                        <div class="fw-semibold">{{ row.member.user.get_full_name|default:row.member.user.username }}</div>
+                        <div style="font-size: 12px; color: var(--eve-text-muted);">{{ row.member.get_role_display }}</div>
+                    </td>
+                    <td style="color: var(--eve-text-secondary);">{{ row.member.company.name }}</td>
+                    <td class="eve-mono fw-semibold">{{ row.total_shifts }}</td>
+                    <td class="eve-mono">{{ row.completed_shifts }}</td>
+                    <td class="eve-mono">{{ row.worked_hours }}h</td>
+                    <td style="min-width: 140px;">
+                        <div class="d-flex align-items-center gap-2">
+                            <div class="progress flex-grow-1" style="height: 6px;">
+                                <div class="progress-bar" style="width: {{ row.share_pct }}%;"></div>
+                            </div>
+                            <span class="eve-mono" style="font-size: 12px;">{{ row.share_pct }}%</span>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+
 <!-- 5. Event Execution Health Summary Table -->
 <section class="eve-panel overflow-hidden" aria-label="Event Execution Health Summary">
     <div class="eve-panel-header">
@@ -171,8 +220,11 @@
                         <div style="color: var(--eve-text-muted);">{{ ev.start_time|time:"g:i A" }}&ndash;{{ ev.end_time|time:"g:i A" }}</div>
                     </td>
                     <td>{% include 'components/status_badge.html' with status=ev.status label=ev.get_status_display %}</td>
-                    <td class="eve-mono">{{ ev.assignments.count }} crew</td>
-                    <td class="eve-mono">{{ ev.tasks.count }} items</td>
+                    <td class="eve-mono">
+                        {{ ev.filled_count }} / {{ ev.required_staff }}
+                        {% if ev.is_understaffed %}<span class="eve-badge eve-badge-warning ms-1">Understaffed</span>{% endif %}
+                    </td>
+                    <td class="eve-mono">{{ ev.tasks_done }} / {{ ev.tasks_total }} done</td>
                     <td class="text-end">
                         <a href="{% url 'events:event_detail' event_id=ev.id %}" class="eve-btn eve-btn-secondary eve-btn-sm">
                             <span>View Brief</span>

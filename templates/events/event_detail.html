@@ -103,8 +103,8 @@
 <div class="eve-metric-grid">
     {% include 'components/metric_card.html' with label="Event Date" value=event.event_date|date:"M d, Y" meta=event.event_date|date:"l" icon="bi-calendar3" %}
     {% include 'components/metric_card.html' with label="Shift Window" value=event.start_time|time:"g:i A"|add:" – "|add:event.end_time|time:"g:i A" meta=event.location icon="bi-clock" %}
-    {% include 'components/metric_card.html' with label="Staffing Readiness" value=progress_pct|stringformat:"s"|add:"%" meta=confirmed_count|stringformat:"s"|add:" confirmed / "|add:total_assignments|stringformat:"s"|add:" assigned" icon="bi-people" %}
-    {% include 'components/metric_card.html' with label="Checklist Tasks" value=tasks|length meta="Operational preparation items" icon="bi-list-check" %}
+    {% include 'components/metric_card.html' with label="Staffing Coverage" value=non_cancelled_count|stringformat:"s"|add:" / "|add:event.required_staff|stringformat:"s" meta=confirmed_count|stringformat:"s"|add:" confirmed · "|add:open_positions|stringformat:"s"|add:" open slots" icon="bi-people" %}
+    {% include 'components/metric_card.html' with label="Checklist Progress" value=task_progress.pct|stringformat:"s"|add:"%" meta=task_progress.completed|stringformat:"s"|add:" of "|add:task_progress.total|stringformat:"s"|add:" done · "|add:task_progress.overdue|stringformat:"s"|add:" overdue" icon="bi-list-check" %}
 </div>
 
 <!-- 4. Assigned Team Roster -->
@@ -200,10 +200,10 @@
                 <div class="col-md-6">
                     <label for="member_id" class="form-label fw-semibold" style="font-size: 13px;">Team Member <span class="text-danger">*</span></label>
                     <select name="member_id" id="member_id" class="form-select" required>
-                        <option value="" disabled selected>Select available team member...</option>
+                        <option value="" disabled selected>Select recommended team member...</option>
                         {% for m in available_members %}
                         <option value="{{ m.id }}">
-                            {{ m.user.get_full_name|default:m.user.username }} ({{ m.get_role_display }}){% if m.conflict_label %} [{{ m.conflict_label }}]{% elif m.availability_status == 'UNAVAILABLE' %} [UNAVAILABLE: {{ m.availability_note }}]{% elif m.availability_status == 'AVAILABLE' %} [Preferred Available]{% endif %} &mdash; {{ m.user.email }}
+                            [{{ m.recommendation_tag }}] {{ m.user.get_full_name|default:m.user.username }} ({{ m.get_role_display }} · {{ m.workload_shifts }} shifts/30d){% if m.conflict_label %} [{{ m.conflict_label }}]{% elif m.availability_status == 'UNAVAILABLE' %} [{{ m.availability_note }}]{% endif %}
                         </option>
                         {% endfor %}
                     </select>
@@ -288,19 +288,33 @@
                     <div>
                         <div class="fw-semibold {% if t.is_completed %}text-decoration-line-through{% endif %}" style="color: {% if t.is_completed %}var(--eve-text-muted){% else %}var(--eve-text){% endif %};">{{ t.title }}</div>
                         <div class="d-flex flex-wrap align-items-center gap-2 mt-1" style="font-size: 12px; color: var(--eve-text-muted);">
-                            {% if t.assigned_to %}<span>Assigned to <strong>{{ t.assigned_to.user.get_full_name|default:t.assigned_to.user.username }}</strong></span>{% endif %}
-                            {% if t.due_time %}<span class="eve-mono">Due {{ t.due_time|time:"g:i A" }}</span>{% endif %}
+                            {% if t.assigned_to %}<span>Owner: <strong>{{ t.assigned_to.user.get_full_name|default:t.assigned_to.user.username }}</strong></span>{% else %}<span>Unassigned</span>{% endif %}
+                            {% if t.due_date or t.due_time %}<span class="eve-mono">Due {% if t.due_date %}{{ t.due_date|date:"M d" }} {% endif %}{% if t.due_time %}{{ t.due_time|time:"g:i A" }}{% endif %}</span>{% endif %}
+                            {% if t.is_overdue %}<span class="eve-badge eve-badge-danger">Overdue</span>{% endif %}
+                            {% if t.is_completed and t.completed_by %}<span>Done by {{ t.completed_by.user.get_full_name|default:t.completed_by.user.username }}</span>{% endif %}
                             {% include 'components/status_badge.html' with status=t.priority label=t.get_priority_display %}
                         </div>
                     </div>
                 </div>
                 {% if can_manage %}
-                <form method="post" action="{% url 'events:task_delete' task_id=t.id %}" class="m-0" onsubmit="return confirm('Delete task?');">
-                    {% csrf_token %}
-                    <button type="submit" class="eve-btn eve-btn-ghost eve-btn-sm text-danger" title="Delete task">
-                        <i class="bi bi-trash" aria-hidden="true"></i>
-                    </button>
-                </form>
+                <div class="d-flex align-items-center gap-1">
+                    <form method="post" action="{% url 'events:task_update' task_id=t.id %}" class="d-none d-md-inline-flex align-items-center gap-1 m-0">
+                        {% csrf_token %}
+                        <label for="task_assign_{{ t.id }}" class="visually-hidden">Reassign task</label>
+                        <select name="assigned_to" id="task_assign_{{ t.id }}" class="form-select form-select-sm" style="max-width: 140px;" onchange="this.form.submit()">
+                            <option value="">Unassigned</option>
+                            {% for cm in company_members_list %}
+                            <option value="{{ cm.id }}" {% if t.assigned_to_id == cm.id %}selected{% endif %}>{{ cm.user.get_full_name|default:cm.user.username }}</option>
+                            {% endfor %}
+                        </select>
+                    </form>
+                    <form method="post" action="{% url 'events:task_delete' task_id=t.id %}" class="m-0" onsubmit="return confirm('Delete task?');">
+                        {% csrf_token %}
+                        <button type="submit" class="eve-btn eve-btn-ghost eve-btn-sm text-danger" title="Delete task">
+                            <i class="bi bi-trash" aria-hidden="true"></i>
+                        </button>
+                    </form>
+                </div>
                 {% endif %}
             </div>
             {% endfor %}
@@ -313,18 +327,22 @@
         <form method="post" action="{% url 'events:task_create' event_id=event.id %}" class="p-3 rounded-3" style="background-color: var(--eve-surface-subtle); border: 1px solid var(--eve-border);">
             {% csrf_token %}
             <div class="row g-2 align-items-end">
-                <div class="col-md-5">
+                <div class="col-md-4">
                     <label for="task_title" class="form-label fw-semibold mb-1" style="font-size: 12.5px;">New Action Item</label>
                     <input type="text" name="title" id="task_title" class="form-control form-control-sm" placeholder="e.g. Inspect audio monitors and credential desk" required>
                 </div>
-                <div class="col-md-3">
+                <div class="col-md-2">
                     <label for="assigned_to" class="form-label fw-semibold mb-1" style="font-size: 12.5px;">Assignee</label>
                     <select name="assigned_to" id="assigned_to" class="form-select form-select-sm">
                         <option value="">-- Open to Crew --</option>
-                        {% for a in assignments %}
-                        <option value="{{ a.member.id }}">{{ a.member.user.get_full_name|default:a.member.user.username }}</option>
+                        {% for cm in company_members_list %}
+                        <option value="{{ cm.id }}">{{ cm.user.get_full_name|default:cm.user.username }}</option>
                         {% endfor %}
                     </select>
+                </div>
+                <div class="col-md-2">
+                    <label for="task_due_date" class="form-label fw-semibold mb-1" style="font-size: 12.5px;">Due Date</label>
+                    <input type="date" name="due_date" id="task_due_date" class="form-control form-control-sm eve-mono" value="{{ event.event_date|date:'Y-m-d' }}">
                 </div>
                 <div class="col-md-2">
                     <label for="priority" class="form-label fw-semibold mb-1" style="font-size: 12.5px;">Priority</label>

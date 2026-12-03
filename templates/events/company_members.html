@@ -38,17 +38,30 @@
 </div>
 
 <!-- 2. Search & Role Filter Bar -->
-<div class="eve-filter-bar">
-    <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
-        <input type="search" id="eveMemberSearch" class="form-control form-control-sm" placeholder="Filter by name, username, or email..." style="max-width: 280px;">
-        <select id="eveMemberRoleFilter" class="form-select form-select-sm" style="max-width: 160px;" aria-label="Filter by role">
+<div class="eve-filter-bar flex-column flex-md-row align-items-start align-items-md-center gap-3">
+    <!-- Subquery-Powered Roster Filter -->
+    <div class="eve-segmented-control" role="group" aria-label="Roster Shift Filter">
+        <a href="?filter=all" class="eve-segmented-item {% if assignment_filter == 'all' or not assignment_filter %}active{% endif %}">
+            All Members
+        </a>
+        <a href="?filter=assigned" class="eve-segmented-item {% if assignment_filter == 'assigned' %}active{% endif %}">
+            <i class="bi bi-calendar-check me-1" aria-hidden="true"></i>Assigned to Shifts
+        </a>
+        <a href="?filter=unassigned" class="eve-segmented-item {% if assignment_filter == 'unassigned' %}active{% endif %}">
+            <i class="bi bi-person-dash me-1" aria-hidden="true"></i>Unassigned
+        </a>
+    </div>
+
+    <div class="d-flex flex-wrap align-items-center gap-2 flex-grow-1 w-100 justify-content-md-end">
+        <input type="search" id="eveMemberSearch" class="form-control form-control-sm" placeholder="Filter by name, username, or email..." style="max-width: 260px;">
+        <select id="eveMemberRoleFilter" class="form-select form-select-sm" style="max-width: 150px;" aria-label="Filter by role">
             <option value="">All Roles</option>
             {% for role_code, role_name in role_choices %}
             <option value="{{ role_code }}">{{ role_name }}</option>
             {% endfor %}
         </select>
+        <span class="eve-mono ms-2" style="font-size: 12.5px; color: var(--eve-text-muted);" id="eveMemberCount">{{ members.count }} member{{ members.count|pluralize }}</span>
     </div>
-    <span class="eve-mono" style="font-size: 12.5px; color: var(--eve-text-muted);" id="eveMemberCount">{{ members.count }} members</span>
 </div>
 
 <!-- 3. Team Directory Table -->
