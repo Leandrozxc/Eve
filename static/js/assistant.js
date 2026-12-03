@@ -165,17 +165,28 @@
             const p = prop.payload || {};
             const box = document.createElement("div");
             box.className = "eve-chat-proposal";
-            const datesList = Array.isArray(p.dates) ? p.dates.join(", ") : "";
+
+            let fieldsHtml = "";
+            if (Array.isArray(prop.preview_fields) && prop.preview_fields.length > 0) {
+                fieldsHtml = prop.preview_fields
+                    .map(function (f) {
+                        return "<div><strong>" + escapeHtml(f.label) + ":</strong> " + escapeHtml(f.value) + "</div>";
+                    })
+                    .join("");
+            } else {
+                const datesList = Array.isArray(p.dates) ? p.dates.join(", ") : "";
+                fieldsHtml =
+                    "<div><strong>Title:</strong> " + escapeHtml(p.title || "") + "</div>" +
+                    "<div><strong>Organization:</strong> " + escapeHtml(p.company_name || "") + "</div>" +
+                    "<div><strong>Date(s):</strong> " + escapeHtml(datesList) + "</div>" +
+                    "<div><strong>Time:</strong> " + escapeHtml((p.start_time || "") + " – " + (p.end_time || "")) + "</div>" +
+                    "<div><strong>Venue:</strong> " + escapeHtml(p.location || "TBD") + "</div>" +
+                    "<div><strong>Required Staff:</strong> " + escapeHtml(String(p.required_staff || 1)) + "</div>";
+            }
+
             box.innerHTML =
-                '<div class="eve-chat-proposal-title">Draft Event Preview</div>' +
-                '<div class="eve-chat-proposal-grid">' +
-                '<div><strong>Title:</strong> ' + escapeHtml(p.title || "") + "</div>" +
-                '<div><strong>Organization:</strong> ' + escapeHtml(p.company_name || "") + "</div>" +
-                '<div><strong>Date(s):</strong> ' + escapeHtml(datesList) + "</div>" +
-                '<div><strong>Time:</strong> ' + escapeHtml((p.start_time || "") + " – " + (p.end_time || "")) + "</div>" +
-                '<div><strong>Venue:</strong> ' + escapeHtml(p.location || "TBD") + "</div>" +
-                '<div><strong>Required Staff:</strong> ' + escapeHtml(String(p.required_staff || 1)) + "</div>" +
-                "</div>";
+                '<div class="eve-chat-proposal-title">' + escapeHtml(prop.title || "Action Preview") + "</div>" +
+                '<div class="eve-chat-proposal-grid">' + fieldsHtml + "</div>";
 
             if (prop.status === "PENDING") {
                 const btnRow = document.createElement("div");
@@ -184,7 +195,7 @@
                 const confirmBtn = document.createElement("button");
                 confirmBtn.type = "button";
                 confirmBtn.className = "eve-btn eve-btn-primary eve-btn-sm";
-                confirmBtn.textContent = "Confirm & Create";
+                confirmBtn.textContent = prop.confirm_label || "Confirm & Create";
 
                 const cancelBtn = document.createElement("button");
                 cancelBtn.type = "button";
@@ -212,7 +223,7 @@
                         } else {
                             btnRow.innerHTML =
                                 '<span class="eve-chat-proposal-status">' +
-                                (resData.status === "EXECUTED" ? "Confirmed & Created" : "Cancelled") +
+                                (resData.status === "EXECUTED" ? "Confirmed" : "Cancelled") +
                                 "</span>";
                             appendMessage({
                                 role: "ASSISTANT",
