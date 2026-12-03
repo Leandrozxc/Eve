@@ -23,6 +23,10 @@ from .analytics import (
 from .operations import (
     get_command_center_summary,
 )
+from .audit import (
+    get_company_audit_logs,
+    log_audit_event,
+)
 
 __all__ = [
     "parse_time_value",
@@ -40,4 +44,6 @@ __all__ = [
     "get_event_task_progress",
     "get_analytics_metrics",
     "get_command_center_summary",
+    "log_audit_event",
+    "get_company_audit_logs",
 ]

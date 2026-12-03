@@ -2,6 +2,7 @@ from django.contrib import admin
 from .models import (
     AttendanceCorrectionRequest,
     AttendanceRecord,
+    AuditLog,
     Company,
     CompanyMember,
     Event,
@@ -20,3 +21,4 @@ admin.site.register(AttendanceCorrectionRequest)
 admin.site.register(MemberAvailability)
 admin.site.register(EventTask)
 admin.site.register(ShiftSwapRequest)
+admin.site.register(AuditLog)

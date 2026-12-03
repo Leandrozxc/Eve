@@ -387,3 +387,36 @@ class ShiftSwapRequest(models.Model):
         return f"SwapRequest({self.assignment.event.title}: {self.requested_by.user.username} -> {self.get_status_display()})"
 
 
+class AuditLog(models.Model):
+    """Immutable organizational audit trail for critical operations."""
+
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name="audit_logs",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="audit_logs",
+    )
+    action = models.CharField(max_length=64, db_index=True)
+    resource_type = models.CharField(max_length=50)
+    resource_id = models.PositiveBigIntegerField(null=True, blank=True)
+    summary = models.CharField(max_length=255)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["company", "-created_at"]),
+        ]
+
+    def __str__(self):
+        actor_name = self.actor.username if self.actor else "system"
+        return f"[{self.company.name}] {actor_name} {self.action}: {self.summary}"
+
+
