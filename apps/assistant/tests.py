@@ -172,3 +172,40 @@ class EveAssistantPhase3Test(TestCase):
         reset_resp = self.client.post(reverse("assistant:reset_api"))
         self.assertEqual(reset_resp.status_code, 200)
         self.assertEqual(reset_resp.json()["messages"], [])
+
+    def test_three_tier_role_differentiation_owner_vs_manager_vs_staff(self):
+        manager_a = User.objects.create_user(username="ai_manager_a", password="pw")
+        CompanyMember.objects.create(company=self.org_a, user=manager_a, role="MANAGER")
+
+        # 1. OWNER can access audit trail & organization role overview
+        self.client.login(username="ai_owner_a", password="pw")
+        hist_owner = self.client.get(reverse("assistant:history_api")).json()
+        self.assertEqual(hist_owner["user_role"], "Owner")
+        resp_org = self._chat("Show our organization overview")
+        self.assertFalse(resp_org.json()["permission_denied"])
+        self.assertEqual(resp_org.json()["tool_used"], "get_organization_overview")
+
+        resp_audit = self._chat("Show recent audit trail activity")
+        self.assertFalse(resp_audit.json()["permission_denied"])
+        self.assertEqual(resp_audit.json()["tool_used"], "get_audit_summary")
+
+        # 2. MANAGER can access operational analytics, but is denied Owner-only audit & org overview
+        self.client.login(username="ai_manager_a", password="pw")
+        hist_mgr = self.client.get(reverse("assistant:history_api")).json()
+        self.assertEqual(hist_mgr["user_role"], "Manager")
+
+        resp_mgr_under = self._chat("Which upcoming events are understaffed?")
+        self.assertFalse(resp_mgr_under.json()["permission_denied"])
+
+        resp_mgr_audit = self._chat("Show recent audit trail activity")
+        self.assertTrue(resp_mgr_audit.json()["permission_denied"])
+
+        resp_mgr_org = self._chat("Show our organization overview")
+        self.assertTrue(resp_mgr_org.json()["permission_denied"])
+
+        # 3. STAFF sees Staff role badge and is denied both Owner and Manager commands
+        self.client.login(username="ai_staff_a", password="pw")
+        hist_staff = self.client.get(reverse("assistant:history_api")).json()
+        self.assertEqual(hist_staff["user_role"], "Staff")
+        self.assertTrue(self._chat("Show recent audit trail activity").json()["permission_denied"])
+        self.assertTrue(self._chat("Which upcoming events are understaffed?").json()["permission_denied"])
