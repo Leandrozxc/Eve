@@ -1,0 +1,174 @@
+import json
+from datetime import date, time, timedelta
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase
+from django.urls import reverse
+
+from apps.assistant.models import AssistantConversation, AssistantMessage
+from apps.events.models import (
+    AttendanceRecord,
+    Company,
+    CompanyMember,
+    Event,
+    EventAssignment,
+    EventTask,
+    MemberAvailability,
+)
+
+User = get_user_model()
+
+
+class EveAssistantPhase3Test(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.owner_a = User.objects.create_user(username="ai_owner_a", password="pw")
+        self.staff_a = User.objects.create_user(username="ai_staff_a", password="pw")
+        self.owner_b = User.objects.create_user(username="ai_owner_b", password="pw")
+
+        self.org_a = Company.objects.create(name="Alpha Events")
+        self.org_b = Company.objects.create(name="Beta Secret Org")
+
+        self.owner_a_m = CompanyMember.objects.create(company=self.org_a, user=self.owner_a, role="OWNER")
+        self.staff_a_m = CompanyMember.objects.create(company=self.org_a, user=self.staff_a, role="STAFF")
+        self.owner_b_m = CompanyMember.objects.create(company=self.org_b, user=self.owner_b, role="OWNER")
+
+        self.future_date = date.today() + timedelta(days=3)
+        self.past_date = date.today() - timedelta(days=2)
+
+        self.event_a = Event.objects.create(
+            company=self.org_a,
+            created_by=self.owner_a_m,
+            title="Alpha Tech Expo",
+            event_date=self.future_date,
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+            location="Main Hall",
+            required_staff=3,
+            status="UPCOMING",
+        )
+        self.event_b = Event.objects.create(
+            company=self.org_b,
+            created_by=self.owner_b_m,
+            title="Beta Confidential Gala",
+            event_date=self.future_date,
+            start_time=time(18, 0),
+            end_time=time(22, 0),
+            location="Vault Room",
+            required_staff=2,
+            status="UPCOMING",
+        )
+        self.asgn_a = EventAssignment.objects.create(
+            event=self.event_a,
+            member=self.staff_a_m,
+            assigned_role="Stage Coordinator",
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+            status="CONFIRMED",
+        )
+        self.task_staff = EventTask.objects.create(
+            event=self.event_a,
+            title="Check wireless mics",
+            priority="URGENT",
+            assigned_to=self.staff_a_m,
+            due_date=self.past_date,
+            due_time=time(10, 0),
+        )
+        self.task_owner = EventTask.objects.create(
+            event=self.event_a,
+            title="Approve catering invoice",
+            priority="HIGH",
+            assigned_to=self.owner_a_m,
+            due_date=self.future_date,
+        )
+
+    def _chat(self, message, conversation_id=None):
+        payload = {"message": message}
+        if conversation_id:
+            payload["conversation_id"] = conversation_id
+        return self.client.post(
+            reverse("assistant:chat_api"),
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    def test_unauthenticated_blocked(self):
+        resp = self.client.get(reverse("assistant:history_api"))
+        self.assertEqual(resp.status_code, 302)
+
+    def test_owner_understaffed_and_analytics_queries_are_org_isolated(self):
+        self.client.login(username="ai_owner_a", password="pw")
+
+        resp = self._chat("Which upcoming events are understaffed?")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["tool_used"], "get_events")
+        self.assertFalse(data["permission_denied"])
+        titles = [item["title"] for item in data["items"]]
+        self.assertIn("Alpha Tech Expo", titles)
+        self.assertNotIn("Beta Confidential Gala", titles)
+
+        resp_ana = self._chat("Summarize our analytics")
+        self.assertEqual(resp_ana.status_code, 200)
+        ana_data = resp_ana.json()
+        self.assertEqual(ana_data["tool_used"], "get_analytics_summary")
+        self.assertFalse(ana_data["permission_denied"])
+        self.assertIn("Staffing efficiency", ana_data["reply"])
+
+    def test_staff_role_boundaries_enforced(self):
+        self.client.login(username="ai_staff_a", password="pw")
+
+        # Staff can see their own next shift
+        resp_shift = self._chat("What is my next event?")
+        self.assertEqual(resp_shift.status_code, 200)
+        shift_data = resp_shift.json()
+        self.assertIn("Alpha Tech Expo", shift_data["reply"])
+        self.assertIn("Stage Coordinator", shift_data["reply"])
+
+        # Staff only sees tasks assigned to them, not owner's task
+        resp_tasks = self._chat("What tasks are assigned to me?")
+        self.assertEqual(resp_tasks.status_code, 200)
+        task_titles = [i["title"] for i in resp_tasks.json()["items"]]
+        self.assertIn("Check wireless mics", task_titles)
+        self.assertNotIn("Approve catering invoice", task_titles)
+
+        # Staff denied org-wide analytics
+        resp_ana = self._chat("Give me our analytics summary")
+        self.assertEqual(resp_ana.status_code, 200)
+        self.assertTrue(resp_ana.json()["permission_denied"])
+
+        # Staff denied org-wide understaffed report
+        resp_under = self._chat("Which upcoming events are understaffed?")
+        self.assertEqual(resp_under.status_code, 200)
+        self.assertTrue(resp_under.json()["permission_denied"])
+
+    def test_cross_organization_event_assignment_query_blocked(self):
+        self.client.login(username="ai_owner_a", password="pw")
+        resp = self._chat(f"Who is assigned to event #{self.event_b.id}?")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["permission_denied"])
+        self.assertNotIn("Beta Confidential Gala", data["reply"])
+
+    def test_platform_knowledge_assistant_answers_grounded_questions(self):
+        self.client.login(username="ai_staff_a", password="pw")
+        resp = self._chat("How do I submit my availability?")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["tool_used"], "knowledge:availability")
+        self.assertIn("/events/availability/", data["reply"])
+
+    def test_conversation_history_persists_and_isolates_users(self):
+        self.client.login(username="ai_owner_a", password="pw")
+        resp = self._chat("What needs my attention today?")
+        conv_id = resp.json()["conversation_id"]
+        self.assertEqual(AssistantMessage.objects.filter(conversation_id=conv_id).count(), 2)
+
+        # Owner B cannot hijack Owner A's conversation_id
+        self.client.login(username="ai_owner_b", password="pw")
+        resp_b = self._chat("What needs my attention today?", conversation_id=conv_id)
+        self.assertNotEqual(resp_b.json()["conversation_id"], conv_id)
+
+        # Reset creates a fresh conversation
+        reset_resp = self.client.post(reverse("assistant:reset_api"))
+        self.assertEqual(reset_resp.status_code, 200)
+        self.assertEqual(reset_resp.json()["messages"], [])
