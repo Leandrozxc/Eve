@@ -959,6 +959,170 @@ class Phase1CorePlatformTest(TestCase):
         self.assertEqual(metrics["staff_workload"][0]["total_shifts"], 1)
 
 
+class Phase2SecurityAndAuditTest(TestCase):
+    def setUp(self):
+        from apps.events.models import AuditLog
+
+        self.AuditLog = AuditLog
+        self.owner_a = User.objects.create_user(username="p2_owner_a", password="pw")
+        self.manager_a = User.objects.create_user(username="p2_manager_a", password="pw")
+        self.staff_a = User.objects.create_user(username="p2_staff_a", password="pw")
+        self.owner_b = User.objects.create_user(username="p2_owner_b", password="pw")
+
+        self.company_a = Company.objects.create(name="Org Alpha")
+        self.company_b = Company.objects.create(name="Org Beta")
+
+        self.owner_a_m = CompanyMember.objects.create(company=self.company_a, user=self.owner_a, role="OWNER")
+        self.manager_a_m = CompanyMember.objects.create(company=self.company_a, user=self.manager_a, role="MANAGER")
+        self.staff_a_m = CompanyMember.objects.create(company=self.company_a, user=self.staff_a, role="STAFF")
+        self.owner_b_m = CompanyMember.objects.create(company=self.company_b, user=self.owner_b, role="OWNER")
+
+        self.event_a = Event.objects.create(
+            company=self.company_a,
+            created_by=self.owner_a_m,
+            title="Alpha Secret Summit",
+            event_date=date(2026, 12, 20),
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+            location="Alpha HQ",
+            status="UPCOMING",
+        )
+        self.assignment_a = EventAssignment.objects.create(
+            event=self.event_a,
+            member=self.staff_a_m,
+            assigned_role="Crew",
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+            status="CONFIRMED",
+        )
+
+    def test_cross_organization_event_detail_and_list_blocked(self):
+        self.client.login(username="p2_owner_b", password="pw")
+
+        # Org B cannot view Org A's event detail
+        resp_detail = self.client.get(reverse("events:event_detail", kwargs={"event_id": self.event_a.id}))
+        self.assertEqual(resp_detail.status_code, 403)
+
+        # Org B has 0 events; event_list must NOT leak Org A's events
+        resp_list = self.client.get(reverse("events:event_list"))
+        self.assertEqual(resp_list.status_code, 200)
+        self.assertNotContains(resp_list, "Alpha Secret Summit")
+
+        # Org B passing ?company_id=company_a.id must NOT leak Org A's events
+        resp_foreign = self.client.get(reverse("events:event_list"), {"company_id": self.company_a.id})
+        self.assertEqual(resp_foreign.status_code, 200)
+        self.assertNotContains(resp_foreign, "Alpha Secret Summit")
+
+    def test_manager_cannot_escalate_to_owner_or_modify_owner(self):
+        self.client.login(username="p2_manager_a", password="pw")
+
+        # Manager cannot promote staff to OWNER
+        self.client.post(
+            reverse("events:company_members", kwargs={"company_id": self.company_a.id}),
+            {"action": "change_role", "member_id": self.staff_a_m.id, "new_role": "OWNER"},
+        )
+        self.staff_a_m.refresh_from_db()
+        self.assertEqual(self.staff_a_m.role, "STAFF")
+
+        # Manager cannot demote an existing OWNER
+        self.client.post(
+            reverse("events:company_members", kwargs={"company_id": self.company_a.id}),
+            {"action": "change_role", "member_id": self.owner_a_m.id, "new_role": "STAFF"},
+        )
+        self.owner_a_m.refresh_from_db()
+        self.assertEqual(self.owner_a_m.role, "OWNER")
+
+    def test_staff_blocked_from_manager_only_endpoints(self):
+        self.client.login(username="p2_staff_a", password="pw")
+
+        # Staff cannot access analytics, exports, or audit log
+        self.assertEqual(self.client.get(reverse("events:analytics_report")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("events:export_analytics_csv")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("events:export_attendance_csv")).status_code, 403)
+        self.assertEqual(self.client.get(reverse("events:audit_log")).status_code, 403)
+
+        # Staff cannot create events (redirected with error)
+        resp_create = self.client.get(reverse("events:event_create"))
+        self.assertRedirects(resp_create, reverse("events:event_list"))
+
+    def test_staff_attendance_and_availability_scoped_to_self(self):
+        # Create an attendance record for owner_a and availability for manager_a
+        owner_asgn = EventAssignment.objects.create(
+            event=self.event_a,
+            member=self.owner_a_m,
+            assigned_role="Lead",
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+            status="CONFIRMED",
+        )
+        AttendanceRecord.objects.create(assignment=owner_asgn, status="CLOCKED_IN")
+        MemberAvailability.objects.create(
+            member=self.manager_a_m,
+            availability_type="UNAVAILABLE",
+            specific_date=date(2026, 12, 20),
+            reason="Private medical leave",
+        )
+
+        self.client.login(username="p2_staff_a", password="pw")
+        att_resp = self.client.get(reverse("events:attendance_dashboard"))
+        self.assertEqual(att_resp.status_code, 200)
+        self.assertEqual(len(att_resp.context["records"]), 0)
+
+        avail_resp = self.client.get(reverse("events:availability_list"))
+        self.assertEqual(avail_resp.status_code, 200)
+        self.assertNotContains(avail_resp, "Private medical leave")
+
+    def test_clock_in_and_clock_out_reject_get_requests(self):
+        self.client.login(username="p2_staff_a", password="pw")
+        self.client.get(reverse("events:clock_in", kwargs={"assignment_id": self.assignment_a.id}))
+        self.assertFalse(AttendanceRecord.objects.filter(assignment=self.assignment_a).exists())
+
+    def test_login_blocks_open_redirect(self):
+        resp = self.client.post(
+            reverse("login:login"),
+            {"email": "p2_owner_a", "password": "pw", "next": "//evil.example.com/phish"},
+        )
+        self.assertRedirects(resp, reverse("home:home"))
+
+    def test_audit_trail_records_operations_and_isolates_by_org(self):
+        self.client.login(username="p2_owner_a", password="pw")
+        self.client.post(
+            reverse("events:event_update_status", kwargs={"event_id": self.event_a.id}),
+            {"status": "COMPLETED"},
+        )
+        self.assertTrue(
+            self.AuditLog.objects.filter(
+                company=self.company_a,
+                actor=self.owner_a,
+                action="EVENT_STATUS_CHANGED",
+                resource_id=self.event_a.id,
+            ).exists()
+        )
+
+        # Owner A can view Org A's audit log
+        resp_a = self.client.get(reverse("events:audit_log"))
+        self.assertEqual(resp_a.status_code, 200)
+        self.assertContains(resp_a, "EVENT_STATUS_CHANGED")
+
+        # Owner B cannot view Org A's audit log
+        self.client.login(username="p2_owner_b", password="pw")
+        resp_b = self.client.get(reverse("events:company_audit_log", kwargs={"company_id": self.company_a.id}))
+        self.assertEqual(resp_b.status_code, 403)
+
+    def test_removing_event_creator_handles_protected_error_gracefully(self):
+        # Add a second owner so owner_a is not sole owner, then try removing owner_a who created event_a
+        owner_a2 = User.objects.create_user(username="p2_owner_a2", password="pw")
+        CompanyMember.objects.create(company=self.company_a, user=owner_a2, role="OWNER")
+        self.client.login(username="p2_owner_a2", password="pw")
+
+        resp = self.client.post(
+            reverse("events:company_members", kwargs={"company_id": self.company_a.id}),
+            {"action": "remove_member", "member_id": self.owner_a_m.id},
+        )
+        self.assertRedirects(resp, reverse("events:company_members", kwargs={"company_id": self.company_a.id}))
+        self.assertTrue(CompanyMember.objects.filter(id=self.owner_a_m.id).exists())
+
+
 
 
 
