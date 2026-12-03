@@ -54,3 +54,43 @@ class AssistantMessage(models.Model):
 
     def __str__(self):
         return f"{self.role} ({self.conversation_id}): {self.content[:40]}"
+
+
+class AssistantActionProposal(models.Model):
+    """Confirmation-gated write action proposed by Eve (never executed without explicit user confirmation)."""
+
+    STATUS_CHOICES = [
+        ("PENDING", "Pending Confirmation"),
+        ("EXECUTED", "Executed"),
+        ("CANCELLED", "Cancelled"),
+        ("FAILED", "Failed"),
+    ]
+
+    conversation = models.ForeignKey(
+        AssistantConversation,
+        on_delete=models.CASCADE,
+        related_name="action_proposals",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="assistant_action_proposals",
+    )
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name="assistant_action_proposals",
+    )
+    action_type = models.CharField(max_length=50)
+    payload = models.JSONField(default=dict)
+    summary = models.CharField(max_length=255)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING")
+    result_summary = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Proposal({self.action_type}: {self.status})"
